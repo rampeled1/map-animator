@@ -6,6 +6,8 @@ import { calculateTrackStats } from '../utils/gpxParser';
 import { ThreeMapLayer } from '../utils/threeMapLayer';
 import { ModelKind3D } from '../utils/vehicle3DManager';
 import { getSmoothSnakePath, type SnakePathSample } from '../utils/snakePathInterpolation';
+import { resolveStaticRouteProgress } from '../utils/routeValidation';
+import { isPlaneTransportMode, shouldHidePlaneSvgRoute } from '../utils/planeRouteMode';
 import {
   computeRouteBounds,
   computeWholeTourFitPadding,
@@ -840,23 +842,11 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
 
       // Synchronize SVG Route Projection with the newly applied camera transform (reusing snakeSample)
       const activeRoute = routesRef.current[0];
-      const isAirTransportMode = [
-        'plane',
-        'sportsplane',
-        'floatplane',
-        'fighter',
-        'bomber',
-        'helicopter',
-        'drone',
-        'balloon',
-        'sailplane',
-        'paramotor',
-        'hangglider',
-        'paraglider',
-      ].includes(activeRoute?.transportType || '');
+      const isPlaneRoute = isPlaneTransportMode(activeRoute?.transportType);
       const hasFlightElevation = snakeSample.drawnPoints.some((p) => (p.ele || 0) > 0);
-      const isAirMode = isAirTransportMode || hasFlightElevation;
-      const shouldHideSvgLine = Boolean(activeRoute?.hideLine || (isAirMode && isPlaybackActive));
+      const shouldHideSvgLine = isPlaneRoute
+        ? shouldHidePlaneSvgRoute(activeRoute?.hideLine)
+        : Boolean(activeRoute?.hideLine || (hasFlightElevation && isPlaybackActive));
 
       if (!shouldHideSvgLine) {
         const proj = computeOptionARouteProjection(
@@ -1966,6 +1956,18 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
               : getSmoothSnakePath(route.points, progress);
             if (!snakeSample) return null;
 
+            const routePathProgress = resolveStaticRouteProgress(
+              currentStep,
+              Boolean(isQuickPreviewActive),
+              progress
+            );
+            const routeSnakeSample = cachedPlayback
+              ? cachedPlayback.snakeSample
+              : routePathProgress === progress
+              ? snakeSample
+              : getSmoothSnakePath(route.points, routePathProgress);
+            if (!routeSnakeSample) return null;
+
             const currentPoints = snakeSample.drawnPoints;
             const tipPtIdx = snakeSample.segmentIndex;
 
@@ -1977,23 +1979,17 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
             const activeTransport = activeLeg ? activeLeg.transportType : route.transportType;
             const activeColor = activeLeg?.color || route.color || '#ff4d2e';
 
-            // Requirement A: Prevent flat 2D SVG ground route and elevated 3D Air ribbon from being displayed
-            // simultaneously when they represent the same Air route during playback.
-            // Preserves 2D route representation during editing, and preserves Car, Walking, Bike, Train, and Boat.
             const currentTransportStr = activeTransport || route.transportType || '';
-            const isAirTransportMode = [
-              'plane', 'sportsplane', 'floatplane', 'fighter', 'bomber',
-              'helicopter', 'drone', 'balloon', 'sailplane', 'paramotor',
-              'hangglider', 'paraglider'
-            ].includes(currentTransportStr);
+            const isPlaneRoute = isPlaneTransportMode(currentTransportStr);
             const hasFlightElevation = currentPoints.some((p) => (p.ele || 0) > 0);
-            const isAirMode = isAirTransportMode || hasFlightElevation;
             const isPlaybackActive = Boolean(
               isPlaying ||
               isQuickPreviewActive ||
               (currentTime !== undefined && currentTime > 0 && currentStep !== 'route')
             );
-            const shouldHideSvgLine = Boolean(route.hideLine || (isAirMode && isPlaybackActive));
+            const shouldHideSvgLine = isPlaneRoute
+              ? shouldHidePlaneSvgRoute(route.hideLine)
+              : Boolean(route.hideLine || (hasFlightElevation && isPlaybackActive));
 
             const strokeW = Math.max(
               3,
@@ -2012,8 +2008,16 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
             const proj = cachedPlayback
               ? cachedPlayback.proj
               : computeOptionARouteProjection(map, currentPoints, snakeSample.headingDeg);
-            const d = proj.d;
-            const startDotPos = proj.startDotPos;
+            const routeProj =
+              routePathProgress === progress || cachedPlayback
+                ? proj
+                : computeOptionARouteProjection(
+                    map,
+                    routeSnakeSample.drawnPoints,
+                    routeSnakeSample.headingDeg
+                  );
+            const d = routeProj.d;
+            const startDotPos = routeProj.startDotPos;
             const tipPos = proj.tipPos;
             const headAngle = proj.headAngle;
 

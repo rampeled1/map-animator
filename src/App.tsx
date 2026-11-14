@@ -4,6 +4,8 @@ import { EditorPage } from './components/EditorPage';
 import { MapProject } from './types';
 import { parseRouteFile } from './utils/gpxParser';
 import { projectStorage, createNewProject } from './utils/indexedDbStorage';
+import { ToastBanner } from './components/ToastBanner';
+import { notify } from './utils/notificationStore';
 
 export const App: React.FC = () => {
   const [projects, setProjects] = useState<MapProject[]>([]);
@@ -74,7 +76,7 @@ export const App: React.FC = () => {
       const { tracks, signs } = await parseRouteFile(file, options);
 
       if (tracks.length === 0 && signs.length === 0) {
-        alert('No tracks or waypoints found in file.');
+        notify.warning('No tracks or waypoints found in file.');
         return;
       }
 
@@ -135,9 +137,10 @@ export const App: React.FC = () => {
           ),
         };
       });
+      notify.success('Route imported successfully.');
     } catch (err) {
       console.error('Failed to parse route file:', err);
-      alert('Could not open route file. Ensure it is a valid GPX, KML, KMZ or IGC file.');
+      notify.error('Could not open route file. Ensure it is a valid GPX, KML, KMZ or IGC file.');
     }
   };
 
@@ -146,8 +149,9 @@ export const App: React.FC = () => {
       const imported = await projectStorage.importProjectFile(file);
       setProjects((prev) => [imported, ...prev]);
       setActiveProjectId(imported.id);
+      notify.success(`Opened project "${imported.name}".`);
     } catch (err: any) {
-      alert(`Could not open project file: ${err?.message || 'Invalid format'}`);
+      notify.error(`Could not open project file: ${err?.message || 'Invalid format'}`);
     }
   };
 
@@ -161,23 +165,29 @@ export const App: React.FC = () => {
 
   if (activeProject) {
     return (
-      <EditorPage
-        project={activeProject}
-        onUpdateProject={handleUpdateProject}
-        onBackToHome={() => setActiveProjectId(null)}
-        onImportGPX={handleImportGPX}
-      />
+      <>
+        <EditorPage
+          project={activeProject}
+          onUpdateProject={handleUpdateProject}
+          onBackToHome={() => setActiveProjectId(null)}
+          onImportGPX={handleImportGPX}
+        />
+        <ToastBanner />
+      </>
     );
   }
 
   return (
-    <HomePage
-      projects={projects}
-      onCreateProject={handleCreateProject}
-      onOpenProject={(proj) => setActiveProjectId(proj.id)}
-      onDeleteProject={handleDeleteProject}
-      onImportProjectFile={handleImportProjectFile}
-    />
+    <>
+      <HomePage
+        projects={projects}
+        onCreateProject={handleCreateProject}
+        onOpenProject={(proj) => setActiveProjectId(proj.id)}
+        onDeleteProject={handleDeleteProject}
+        onImportProjectFile={handleImportProjectFile}
+      />
+      <ToastBanner />
+    </>
   );
 };
 

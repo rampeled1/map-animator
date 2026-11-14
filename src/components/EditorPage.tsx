@@ -45,6 +45,7 @@ import {
   getExportDimensions,
   resolveExportSceneAtTime,
 } from '../utils/videoRecorder';
+import { notify, dismissNotification } from '../utils/notificationStore';
 import { mapPresetToCameraBlocks, shortestAngularDiff } from '../utils/cameraPresetMapper';
 import { getSmoothSnakePath } from '../utils/snakePathInterpolation';
 import {
@@ -266,7 +267,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   };
 
   // Camera settings state (Follow, Still, Tripod, Orbit)
-  const initialPreset: CameraModePreset = project.cameraPreset || 'fly_along';
+  const initialPreset: CameraModePreset = project.cameraPreset || 'whole_tour';
   const [cameraMode, setCameraMode] = useState<'follow' | 'still' | 'orbit' | 'tripod'>(
     initialPreset === 'whole_tour' ? 'still' : 'follow'
   );
@@ -301,6 +302,8 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   const exportSessionIdRef = useRef<number>(0);
   const exportSceneIdxRef = useRef<number>(0);
   const lastExportUIUpdateRef = useRef<number>(0);
+  const exportErrorNotifIdRef = useRef<string | null>(null);
+  const isMountedRef = useRef<boolean>(true);
   const [creditCopied, setCreditCopied] = useState(false);
   const [fitRouteRequested, setFitRouteRequested] = useState<Route | null>(null);
   const [destinationPreview, setDestinationPreview] = useState<DestinationPreview | null>(null);
@@ -417,6 +420,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     const clamped = Math.max(0, Math.min(1, p));
     previewProgressRef.current = clamped;
     setQuickPreviewProgress(clamped);
+    setQuickPreviewState((prev) => (prev === 'idle' || prev === 'finished' ? 'paused' : prev));
     mapViewerRef.current?.updatePlaybackFrame({
       progress: clamped,
       dtSec: 0,
@@ -676,7 +680,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
   const handleDeleteScene = (indexToDelete: number) => {
     if (project.scenes.length <= 1) {
-      alert('A project must contain at least one scene.');
+      notify.warning('A project must contain at least one scene.');
       return;
     }
     pushUndoSnapshot();
@@ -731,11 +735,11 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
   const handleAddRoute = () => {
     // Single canonical route model enforces exactly 1 route per project
-    alert('Map Animator enforces a single continuous journey per project.');
+    notify.info('Map Animator enforces a single continuous journey per project.');
   };
 
   const handleDuplicateRoute = (_route: Route) => {
-    alert('Map Animator enforces a single continuous journey per project.');
+    notify.info('Map Animator enforces a single continuous journey per project.');
   };
 
   const handleDeleteRoute = (_id: string) => {
@@ -1037,7 +1041,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     }
   }, [activeCameraBlock?.id]);
 
-  const cameraPreset: CameraModePreset = project.cameraPreset || 'fly_along';
+  const cameraPreset: CameraModePreset = project.cameraPreset || 'whole_tour';
   const aspectRatio: AspectRatioOption = (project.aspectRatio || project.aspect || '16:9') as AspectRatioOption;
   const durationPreset: DurationPreset = project.durationPreset || (duration === 20 ? 20 : duration === 40 ? 40 : duration === 60 ? 60 : 'custom');
 
@@ -1159,7 +1163,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   };
 
   const handleStartRender = () => {
-    if (isRendering) return;
+    if (!isMountedRef.current || isRendering) return;
     if (projectRoutes.every((r) => r.points.length === 0)) return;
 
     const multiScene = renderAllScenes && project.scenes.length > 1;
@@ -1233,20 +1237,30 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         onFinish: () => {
           if (exportSessionIdRef.current !== sessionId) return;
           cleanupExportSession();
+          if (exportErrorNotifIdRef.current) {
+            dismissNotification(exportErrorNotifIdRef.current);
+            exportErrorNotifIdRef.current = null;
+          }
+          notify.success('Video exported successfully.');
         },
         onCancel: () => {
           if (exportSessionIdRef.current !== sessionId) return;
           cleanupExportSession();
+          notify.info('Video export cancelled.');
         },
         onError: (err) => {
           if (exportSessionIdRef.current !== sessionId) return;
-          alert(`Could not complete render: ${err.message}`);
           cleanupExportSession();
+          exportErrorNotifIdRef.current = notify.error(`Could not complete render: ${err.message}`, {
+            action: { label: 'Retry', onClick: () => handleStartRender() },
+          });
         },
       });
     } catch (err: any) {
-      alert(`Could not start render: ${err.message}`);
       cleanupExportSession();
+      exportErrorNotifIdRef.current = notify.error(`Could not start render: ${err.message}`, {
+        action: { label: 'Retry', onClick: () => handleStartRender() },
+      });
     }
   };
 
@@ -1258,13 +1272,20 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       rec.stop();
     }
     cleanupExportSession();
+    notify.info('Video export cancelled.');
   };
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       exportSessionIdRef.current += 1;
       exportRecorderRef.current?.stop();
       exportRecorderRef.current = null;
+      if (exportErrorNotifIdRef.current) {
+        dismissNotification(exportErrorNotifIdRef.current);
+        exportErrorNotifIdRef.current = null;
+      }
     };
   }, []);
 
@@ -1300,11 +1321,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           onRestartQuickPreview={restartQuickPreview}
           onStopQuickPreview={stopQuickPreview}
           onSetQuickPreviewSpeed={setQuickPreviewSpeed}
-          onSeekQuickPreview={(p) => {
-            const clamped = Math.max(0, Math.min(1, p));
-            previewProgressRef.current = clamped;
-            setQuickPreviewProgress(clamped);
-          }}
+          onSeekQuickPreview={handleSeekQuickPreview}
           remainingDistanceKm={remainingPreviewDistanceKm}
         />
       )}

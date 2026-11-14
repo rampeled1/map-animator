@@ -46,7 +46,7 @@ interface CameraEditorPanelProps {
 }
 
 export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
-  cameraPreset = 'fly_along',
+  cameraPreset = 'whole_tour',
   onSetCameraPreset,
   aspectRatio = '16:9',
   onSetAspectRatio,

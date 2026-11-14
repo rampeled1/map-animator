@@ -1,4 +1,5 @@
 import type { RoutePoint } from '../types/index.ts';
+import { isPlaneTransportMode, buildPlaneSegmentPoints } from './planeRouteMode.ts';
 
 export type SnapProfile = 'off' | 'driving' | 'cycling' | 'walking';
 
@@ -389,27 +390,15 @@ export async function buildJourneyWithSegments(
     const end = stops[i + 1];
     const mode = (Array.isArray(transportMode) ? transportMode[i] || transportMode[0] : transportMode) || 'car';
 
-    const isPlane = ['plane', 'sportsplane', 'floatplane', 'fighter', 'bomber', 'helicopter', 'drone', 'balloon', 'sailplane', 'paramotor', 'hangglider', 'paraglider'].includes(mode);
+    const isPlane = isPlaneTransportMode(mode);
     const isBoat = ['boat', 'sailboat', 'cruiseship', 'ferry', 'tallship', 'trimaran', 'kayak', 'raft', 'surf'].includes(mode);
     const isTrain = ['train', 'steam_train', 'funicular'].includes(mode);
 
     let legPoints: RoutePoint[] = [];
 
     if (isPlane) {
-      // Free Mode (Flight Arc): Direct geographic connection with 3D parabolic elevation apex
-      // Note: Artificial 12% lateral perpendicular offset removed per B16 requirement C
-      const steps = 80;
-      const dLng = end.lng - start.lng;
-      const dLat = end.lat - start.lat;
-      for (let s = 1; s <= steps; s++) {
-        const t = s / steps;
-        const arc = Math.sin(t * Math.PI);
-        legPoints.push({
-          lng: start.lng + dLng * t,
-          lat: start.lat + dLat * t,
-          ele: Math.round(arc * 8500),
-        });
-      }
+      // Independent Plane Mode (Flight Arc)
+      legPoints = buildPlaneSegmentPoints(start, end);
     } else if (isBoat) {
       // Free Mode (Maritime Arc): smooth curvature across water with zero elevation
       const steps = 60;

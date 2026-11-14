@@ -10,6 +10,8 @@ import {
 import { ElevationProfileChart } from './ElevationProfileChart';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { chaikinSmooth } from '../utils/routeSmoothing';
+import { notify, dismissNotification } from '../utils/notificationStore';
+import { validateRouteStops } from '../utils/routeValidation';
 import {
   Upload,
   Plus,
@@ -225,23 +227,31 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       const prevStop = canonicalRoute.stops?.find((ps) => ps.id === s.id) || canonicalRoute.stops?.[idx];
       let resolvedLng: number = Number.NaN;
       let resolvedLat: number = Number.NaN;
+      const trimmedQuery = s.query.trim();
 
       if (s.selectedPlace) {
         resolvedLng = s.selectedPlace.lng;
         resolvedLat = s.selectedPlace.lat;
-      } else if (prevStop && !isNaN(prevStop.lng) && !isNaN(prevStop.lat) && (prevStop.lng !== 0 || prevStop.lat !== 0)) {
+      } else if (
+        trimmedQuery &&
+        prevStop &&
+        !isNaN(prevStop.lng) &&
+        !isNaN(prevStop.lat) &&
+        (prevStop.lng !== 0 || prevStop.lat !== 0) &&
+        (prevStop.placeName === trimmedQuery || prevStop.customLabel === trimmedQuery)
+      ) {
         resolvedLng = prevStop.lng;
         resolvedLat = prevStop.lat;
       }
 
       return {
         id: s.id.startsWith('stop-') ? s.id : `stop-${Date.now()}-${idx}`,
-        placeName: s.selectedPlace?.name || s.query || '',
-        customLabel: s.selectedPlace?.fullName || s.query || '',
+        placeName: s.selectedPlace?.name || trimmedQuery || '',
+        customLabel: s.selectedPlace?.fullName || trimmedQuery || '',
         showLabel: true,
         lng: resolvedLng,
         lat: resolvedLat,
-        placeId: s.selectedPlace?.id || prevStop?.placeId,
+        placeId: trimmedQuery ? (s.selectedPlace?.id || prevStop?.placeId) : undefined,
         query: s.query,
       };
     });
@@ -325,49 +335,81 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
     });
   };
 
+  const routeErrorNotifIdRef = useRef<string | null>(null);
+  const routeValidationNotifIdRef = useRef<string | null>(null);
+
   const handleCreateJourney = async () => {
-    if (!activeRoute) return;
+    if (!activeRoute || isBuildingRoute) return;
+
+    const validation = validateRouteStops(stops);
+    if (!validation.valid && validation.message) {
+      if (routeValidationNotifIdRef.current) {
+        dismissNotification(routeValidationNotifIdRef.current);
+      }
+      routeValidationNotifIdRef.current = notify.warning(validation.message);
+      return;
+    }
+
+    if (routeValidationNotifIdRef.current) {
+      dismissNotification(routeValidationNotifIdRef.current);
+      routeValidationNotifIdRef.current = null;
+    }
+
     setIsBuildingRoute(true);
     try {
-      const resolvedCoords: { lng: number; lat: number; name: string }[] = [];
+      const resolvedSlots: ({ lng: number; lat: number; name: string } | null)[] = new Array(stops.length).fill(null);
       for (let i = 0; i < stops.length; i++) {
         const s = stops[i];
+        const trimmedQuery = s.query.trim();
         if (s.selectedPlace) {
-          resolvedCoords.push({
+          resolvedSlots[i] = {
             lng: s.selectedPlace.lng,
             lat: s.selectedPlace.lat,
             name: s.selectedPlace.name,
-          });
-        } else {
-          // Check if previous canonical stop had valid non-zero coordinates
+          };
+        } else if (trimmedQuery) {
+          // Reuse previous canonical stop only if its name still matches the current query
           const prevStop = canonicalRoute?.stops?.[i];
-          if (prevStop && !isNaN(prevStop.lng) && !isNaN(prevStop.lat) && (prevStop.lng !== 0 || prevStop.lat !== 0)) {
-            resolvedCoords.push({
+          if (
+            prevStop &&
+            !isNaN(prevStop.lng) &&
+            !isNaN(prevStop.lat) &&
+            (prevStop.lng !== 0 || prevStop.lat !== 0) &&
+            (prevStop.placeName === trimmedQuery || prevStop.customLabel === trimmedQuery)
+          ) {
+            resolvedSlots[i] = {
               lng: prevStop.lng,
               lat: prevStop.lat,
               name: prevStop.placeName,
-            });
-          } else if (s.query.trim()) {
-            const matches = await searchPlaceSuggestions(s.query);
+            };
+          } else {
+            const matches = await searchPlaceSuggestions(trimmedQuery);
             if (matches.length > 0) {
-              resolvedCoords.push({
+              resolvedSlots[i] = {
                 lng: matches[0].lng,
                 lat: matches[0].lat,
                 name: matches[0].name,
-              });
+              };
             }
           }
         }
       }
 
       // Check for unresolved stops: if any stop could not be resolved, PREVENT CALCULATION!
-      if (resolvedCoords.length < stops.length || resolvedCoords.length < 2) {
+      const unresolvedIdx = resolvedSlots.findIndex((c) => c === null);
+      if (unresolvedIdx !== -1 || resolvedSlots.length < 2) {
         setIsBuildingRoute(false);
-        const unresolvedIdx = stops.findIndex((_, idx) => !resolvedCoords[idx]);
-        const stopLabel = unresolvedIdx === 0 ? 'Start' : unresolvedIdx === stops.length - 1 ? 'Destination' : `Stop #${unresolvedIdx + 1}`;
-        alert(`Cannot create journey: ${stopLabel} is unresolved. Please select a valid place from the suggestions.`);
+        const stopLabel = unresolvedIdx === 0 ? 'Start' : unresolvedIdx === stops.length - 1 ? 'Finish' : `Stop #${unresolvedIdx + 1}`;
+        if (routeValidationNotifIdRef.current) {
+          dismissNotification(routeValidationNotifIdRef.current);
+        }
+        routeValidationNotifIdRef.current = notify.warning(
+          `Cannot create route: ${stopLabel} destination could not be resolved. Please select a valid place from the suggestions.`
+        );
         return;
       }
+
+      const resolvedCoords = resolvedSlots as { lng: number; lat: number; name: string }[];
 
       // Build per-segment transport array preserving each segment's chosen mode
       const segmentTransports: CanonicalTransportType[] = [];
@@ -397,8 +439,13 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
             status: 'stale',
           }, true);
         }
-        alert('Could not calculate route. Previous valid route preserved.');
+        routeErrorNotifIdRef.current = notify.error('Could not calculate route. Previous valid route preserved.');
         return;
+      }
+
+      if (routeErrorNotifIdRef.current) {
+        dismissNotification(routeErrorNotifIdRef.current);
+        routeErrorNotifIdRef.current = null;
       }
 
       const finalGeometry = journeyResult.points;

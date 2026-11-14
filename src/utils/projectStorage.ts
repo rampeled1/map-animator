@@ -5,7 +5,7 @@ import type { MapProject, CameraModePreset, DurationPreset, AspectRatioOption } 
  */
 export function migrateProjectDefaults(project: Partial<MapProject>): MapProject {
   const aspect = (project.aspectRatio || project.aspect || '16:9') as AspectRatioOption;
-  const cameraPreset: CameraModePreset = project.cameraPreset || 'fly_along';
+  const cameraPreset: CameraModePreset = project.cameraPreset || 'whole_tour';
   const durationPreset: DurationPreset = project.durationPreset || 40;
   const duration = project.duration || project.scenes?.[0]?.duration || 40;
 

@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { MapSign } from '../types';
 import { extractExifGps } from '../utils/exifReader';
 import { CatmullRom3DPath } from '../utils/catmullRom3DPath';
+import { notify } from '../utils/notificationStore';
 import {
   MapPin,
   Image as ImageIcon,
@@ -130,7 +131,9 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
 
     onAddSign(newSign);
     if (gps) {
-      alert(`Photo auto-located from EXIF GPS at ${gps.lat.toFixed(4)}°, ${gps.lng.toFixed(4)}°!`);
+      notify.success(`Photo auto-located from EXIF GPS at ${gps.lat.toFixed(4)}°, ${gps.lng.toFixed(4)}°!`);
+    } else {
+      notify.info('No EXIF GPS found in photo; placed along the route.');
     }
   };
 
