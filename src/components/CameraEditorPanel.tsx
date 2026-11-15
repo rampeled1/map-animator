@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { formatDurationDisplay } from '../utils/routeTiming';
 import type {
   CameraBlock,
   CameraMode,
@@ -75,6 +76,10 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
 }) => {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [customDurationInput, setCustomDurationInput] = useState<number>(duration);
+
+  useEffect(() => {
+    setCustomDurationInput(Math.max(5, Math.min(300, Math.round(duration))));
+  }, [duration]);
 
   return (
     <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-5 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100 font-sans">
@@ -419,7 +424,7 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
               <strong className="text-xs block">Custom</strong>
               <span className="text-[10px] text-slate-400">User specified</span>
             </div>
-            <span className="font-mono text-sm font-bold">{duration} s</span>
+            <span className="font-mono text-sm font-bold">{formatDurationDisplay(duration)} s</span>
           </button>
         </div>
 

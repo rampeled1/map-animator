@@ -20,7 +20,7 @@ export const OverlaysEditorPanel: React.FC<OverlaysEditorPanelProps> = React.mem
       <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-5 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100">
         <div>
           <span className="text-[11px] font-bold tracking-wider text-teal-400 uppercase">
-            STEP 5 · TITLE
+            STEP 4 · TITLE
           </span>
           <h2 className="text-2xl font-extrabold text-slate-100 mt-1 mb-1 tracking-tight">
             What is the video called?
@@ -157,7 +157,7 @@ export const OverlaysEditorPanel: React.FC<OverlaysEditorPanelProps> = React.mem
     <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-5 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100">
       <div>
         <span className="text-[11px] font-bold tracking-wider text-teal-400 uppercase">
-          STEP 7 · INFO
+          STEP 6 · INFO
         </span>
         <h2 className="text-2xl font-extrabold text-slate-100 mt-1 mb-1 tracking-tight">
           What information should appear?

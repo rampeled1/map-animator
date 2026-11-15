@@ -71,6 +71,7 @@ export interface MapViewerProps {
   cameraBlocks?: CameraBlock[];
   currentTime?: number;
   duration?: number;
+  routeProgress?: number;
   overlays?: OverlayConfig;
   cameraMode?: 'follow' | 'still' | 'orbit' | 'tripod';
   cameraPreset?: CameraModePreset;
@@ -456,6 +457,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   currentStep = 'route',
   currentTime,
   duration,
+  routeProgress,
   overlays,
   cameraMode,
   cameraPreset,
@@ -523,6 +525,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   const overlaysRef = useRef(overlays);
   overlaysRef.current = overlays;
   const lastWholeTourKeyRef = useRef<string>('');
+  const prevCameraPresetRef = useRef<CameraModePreset | undefined>(cameraPreset);
   const wholeTourFramingRef = useRef<{
     viewW: number;
     viewH: number;
@@ -1251,7 +1254,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     }
 
     const effectiveProgress =
-      isQuickPreviewActive && quickPreviewProgress !== undefined
+      routeProgress !== undefined && Number.isFinite(routeProgress)
+        ? Math.min(1, Math.max(0, routeProgress))
+        : isQuickPreviewActive && quickPreviewProgress !== undefined
         ? Math.min(1, Math.max(0, quickPreviewProgress))
         : (duration && duration > 0 && currentTime !== undefined
           ? Math.min(1, Math.max(0, currentTime / duration))
@@ -1263,9 +1268,13 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
       threeMapLayerRef.current.setProgress(effectiveProgress);
     }
 
-    // In route step, allow camera tracking when Quick Route Preview is active;
+    const didCameraPresetChange = prevCameraPresetRef.current !== cameraPreset;
+    prevCameraPresetRef.current = cameraPreset;
+
+    // In route step, allow camera tracking when Quick Route Preview is active
+    // or when the user just switched the camera preset;
     // exit early only during manual route editing
-    if (currentStep === 'route' && !isQuickPreviewActive) return;
+    if (currentStep === 'route' && !isQuickPreviewActive && !didCameraPresetChange) return;
     if (!isPlaybackActive && currentStep === 'signs') return;
 
     // Check if a timeline cameraBlock overrides the mode at this playhead ratio
@@ -1459,6 +1468,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   }, [
     currentTime,
     duration,
+    routeProgress,
     isQuickPreviewActive,
     isQuickPreviewPlaying,
     quickPreviewProgress,
@@ -1945,6 +1955,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 : 0;
             const progress = cachedPlayback
               ? cachedPlayback.progress
+              : routeProgress !== undefined && Number.isFinite(routeProgress)
+              ? Math.min(1, Math.max(0, routeProgress))
               : isQuickPreviewActive && quickPreviewProgress !== undefined
               ? Math.min(1, Math.max(0, quickPreviewProgress))
               : rawProgress <= offsetRatio
@@ -2087,7 +2099,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
           {signs &&
             (() => {
               const progressRatio =
-                isQuickPreviewActive && quickPreviewProgress !== undefined
+                routeProgress !== undefined && Number.isFinite(routeProgress)
+                  ? Math.min(1, Math.max(0, routeProgress))
+                  : isQuickPreviewActive && quickPreviewProgress !== undefined
                   ? Math.min(1, Math.max(0, quickPreviewProgress))
                   : (duration && duration > 0 && currentTime !== undefined
                     ? Math.min(1, Math.max(0, currentTime / duration))
@@ -2354,7 +2368,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
               if (elePts.length < 2) return null;
 
               const progressRatio =
-                isQuickPreviewActive && quickPreviewProgress !== undefined
+                routeProgress !== undefined && Number.isFinite(routeProgress)
+                  ? Math.min(1, Math.max(0, routeProgress))
+                  : isQuickPreviewActive && quickPreviewProgress !== undefined
                   ? Math.min(1, Math.max(0, quickPreviewProgress))
                   : (duration && duration > 0 && currentTime !== undefined
                     ? Math.min(1, Math.max(0, currentTime / duration))
@@ -2413,7 +2429,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
             overlays?.showClimbDescent) &&
             (() => {
               const progressRatio =
-                isQuickPreviewActive && quickPreviewProgress !== undefined
+                routeProgress !== undefined && Number.isFinite(routeProgress)
+                  ? Math.min(1, Math.max(0, routeProgress))
+                  : isQuickPreviewActive && quickPreviewProgress !== undefined
                   ? Math.min(1, Math.max(0, quickPreviewProgress))
                   : (duration && duration > 0 && currentTime !== undefined
                     ? Math.min(1, Math.max(0, currentTime / duration))

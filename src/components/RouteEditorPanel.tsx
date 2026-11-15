@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Route, RouteLeg, UIMode, DestinationPreview, CanonicalRoute, RouteStop, RouteSegment, CanonicalTransportType, RouteCalculationStatus, QuickPreviewSpeed, QuickPreviewState } from '../types';
+import { Route, UIMode, DestinationPreview, CanonicalRoute, RouteStop, RouteSegment, CanonicalTransportType, RouteCalculationStatus, QuickPreviewState, CameraModePreset, DurationPreset } from '../types';
 import {
   SnapProfile,
   PlaceSuggestion,
@@ -7,35 +7,35 @@ import {
   buildJourneyWithSegments,
   JourneyCalculationResult,
 } from '../utils/roadRouter';
-import { ElevationProfileChart } from './ElevationProfileChart';
 import { calculateTrackStats } from '../utils/gpxParser';
-import { chaikinSmooth } from '../utils/routeSmoothing';
 import { notify, dismissNotification } from '../utils/notificationStore';
 import { validateRouteStops } from '../utils/routeValidation';
 import {
-  Upload,
   Plus,
-  Trash2,
   Car,
   Bike,
   Footprints,
   Plane,
   Ship,
   Train,
-  ArrowUpDown,
-  EyeOff,
-  MoreHorizontal,
-  Sparkles,
-  Maximize2,
-  Copy,
-  Edit2,
   MapPin,
   Navigation,
   Loader2,
   AlertTriangle,
 } from 'lucide-react';
 
-import { CANONICAL_TRANSPORTS as CANONICAL_META, getRoutingProfileForTransport } from '../constants/canonicalTransports';
+import {
+  CANONICAL_TRANSPORTS as CANONICAL_META,
+  STANDARD_CANONICAL_TRANSPORTS,
+  getRoutingProfileForTransport,
+  isLegacyTransport,
+} from '../constants/canonicalTransports';
+import {
+  DEFAULT_SPEED_MULTIPLIER,
+  formatDurationDisplay,
+  preserveSegmentSettings,
+  updateSegmentTransportByEndpointPair,
+} from '../utils/routeTiming';
 
 interface RouteEditorPanelProps {
   routes: Route[];
@@ -51,22 +51,30 @@ interface RouteEditorPanelProps {
   onDuplicateRoute?: (route: Route) => void;
   onFitRoute?: (route: Route) => void;
   onUpdateRoute: (route: Route, skipUndo?: boolean) => void;
-  onUpdateCanonicalRoute?: (canonical: CanonicalRoute, isCalculationResult?: boolean) => void;
+  onUpdateCanonicalRoute?: (canonical: CanonicalRoute, isCalculationResult?: boolean) => boolean | void;
+  onUpdateSegmentSpeed?: (fromStopId: string, toStopId: string, speedMultiplier: number) => boolean;
+  onStartInteraction?: () => void;
+  onMoveInteraction?: () => void;
+  onEndInteraction?: () => void;
+  onCancelInteraction?: () => void;
   onDeleteRoute?: (id: string) => void;
   onImportGPX: (file: File, options?: { importWaypoints: boolean; createDayEndSigns: boolean }) => void;
   onPreviewDestination?: (dest: DestinationPreview | null) => void;
   onNext?: () => void;
   quickPreviewState?: QuickPreviewState;
   quickPreviewProgress?: number;
-  quickPreviewSpeed?: QuickPreviewSpeed;
   onStartQuickPreview?: () => void;
   onPauseQuickPreview?: () => void;
   onResumeQuickPreview?: () => void;
   onRestartQuickPreview?: () => void;
   onStopQuickPreview?: () => void;
-  onSetQuickPreviewSpeed?: (speed: QuickPreviewSpeed) => void;
   onSeekQuickPreview?: (progress: number) => void;
   remainingDistanceKm?: number;
+  durationPreset?: DurationPreset;
+  duration?: number;
+  onSetDuration?: (duration: number, preset?: DurationPreset) => void;
+  cameraPreset?: CameraModePreset;
+  onSetCameraPreset?: (preset: CameraModePreset) => void;
 }
 
 interface JourneyStop {
@@ -89,46 +97,61 @@ export const CANONICAL_TRANSPORTS = CANONICAL_META.map((meta) => ({
   icon: ICONS[meta.id],
 }));
 
-const SIMPLE_TRANSPORTS = CANONICAL_TRANSPORTS;
+const STANDARD_TRANSPORTS = STANDARD_CANONICAL_TRANSPORTS.map((meta) => ({
+  ...meta,
+  icon: ICONS[meta.id],
+}));
 
 export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   routes,
   canonicalRoute,
   activeRouteId,
-  uiMode = 'simple',
-  snapProfile,
+  uiMode: _uiMode = 'simple',
+  snapProfile: _snapProfile,
   onSetSnapProfile,
-  routingInterval = 0.1,
-  onSetRoutingInterval,
-  onSelectRoute,
-  onAddRoute,
-  onDuplicateRoute,
+  routingInterval: _routingInterval = 0.1,
+  onSetRoutingInterval: _onSetRoutingInterval,
+  onSelectRoute: _onSelectRoute,
+  onAddRoute: _onAddRoute,
+  onDuplicateRoute: _onDuplicateRoute,
   onFitRoute,
   onUpdateRoute,
   onUpdateCanonicalRoute,
-  onDeleteRoute,
-  onImportGPX,
+  onUpdateSegmentSpeed: _onUpdateSegmentSpeed,
+  onStartInteraction,
+  onMoveInteraction,
+  onEndInteraction,
+  onCancelInteraction,
+  onDeleteRoute: _onDeleteRoute,
+  onImportGPX: _onImportGPX,
   onPreviewDestination,
   onNext,
   quickPreviewState: _quickPreviewState = 'idle',
   quickPreviewProgress: _quickPreviewProgress = 0,
-  quickPreviewSpeed = 'normal',
   onStartQuickPreview: _onStartQuickPreview,
   onPauseQuickPreview: _onPauseQuickPreview,
   onResumeQuickPreview: _onResumeQuickPreview,
   onRestartQuickPreview: _onRestartQuickPreview,
   onStopQuickPreview: _onStopQuickPreview,
-  onSetQuickPreviewSpeed,
   onSeekQuickPreview: _onSeekQuickPreview,
   remainingDistanceKm: _remainingDistanceKm,
+  durationPreset = 40,
+  duration = 40,
+  onSetDuration,
+  cameraPreset = 'whole_tour',
+  onSetCameraPreset,
 }) => {
   const activeRoute = routes.find((r) => r.id === activeRouteId) || routes[0];
-  const [importWaypoints, setImportWaypoints] = useState(true);
-  const [createDayEndSigns, setCreateDayEndSigns] = useState(true);
-  const [routeMenuOpen, setRouteMenuOpen] = useState(false);
-  const [isRenamingRoute, setIsRenamingRoute] = useState(false);
-  const [renameValue, setRenameValue] = useState('');
-  const [showAdvancedTools, setShowAdvancedTools] = useState(uiMode === 'advanced');
+  const [customDurationText, setCustomDurationText] = useState<string>(() =>
+    String(Math.max(5, Math.min(300, Math.round(duration))))
+  );
+  const isEditingCustomDurationRef = useRef(false);
+
+  useEffect(() => {
+    if (!isEditingCustomDurationRef.current) {
+      setCustomDurationText(String(Math.max(5, Math.min(300, Math.round(duration)))));
+    }
+  }, [duration]);
 
   // Initialize Journey Stops from canonicalRoute.stops if present
   const [stops, setStops] = useState<JourneyStop[]>(() => {
@@ -159,72 +182,96 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       },
     ];
   });
-  const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number>(0);
   const [activeStopAutocomplete, setActiveStopAutocomplete] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [isBuildingRoute, setIsBuildingRoute] = useState(false);
   const searchAbortRef = useRef<AbortController | null>(null);
   const isUserTypingRef = useRef(false);
+  const isSliderKeyActiveRef = useRef(false);
+  const stopsRef = useRef<JourneyStop[]>(stops);
+  stopsRef.current = stops;
 
   // Sync stops when switching projects or canonical routes
   useEffect(() => {
     if (isUserTypingRef.current) return;
     if (canonicalRoute?.stops && canonicalRoute.stops.length >= 2) {
-      setStops(
-        canonicalRoute.stops.map((s) => ({
-          id: s.id,
-          query: s.customLabel || s.placeName || s.query || '',
-          selectedPlace: !isNaN(s.lng) && !isNaN(s.lat) && (s.lng !== 0 || s.lat !== 0)
-            ? {
-                id: s.placeId || s.id,
-                name: s.placeName,
-                context: '',
-                fullName: s.customLabel || s.placeName,
-                lng: s.lng,
-                lat: s.lat,
-              }
-            : null,
-        }))
-      );
+      const nextStops = canonicalRoute.stops.map((s) => ({
+        id: s.id,
+        query: s.customLabel || s.placeName || s.query || '',
+        selectedPlace: !isNaN(s.lng) && !isNaN(s.lat) && (s.lng !== 0 || s.lat !== 0)
+          ? {
+              id: s.placeId || s.id,
+              name: s.placeName,
+              context: '',
+              fullName: s.customLabel || s.placeName,
+              lng: s.lng,
+              lat: s.lat,
+            }
+          : null,
+      }));
+      stopsRef.current = nextStops;
+      setStops(nextStops);
     }
   }, [canonicalRoute?.id, canonicalRoute?.stops]);
 
-  const handleSelectTransport = (tId: CanonicalTransportType, snap: SnapProfile, targetSegmentIndex?: number) => {
+  const handleSelectSegmentTransportByPair = (
+    fromStopId: string,
+    toStopId: string,
+    tId: CanonicalTransportType,
+    snap: SnapProfile
+  ) => {
     onSetSnapProfile(snap);
-    // Requirement D: When switching between road-following and free transport modes,
-    // mark incompatible calculated geometry as stale. Do not prematurely mutate activeRoute
-    // to present old road-following geometry as the newly selected Air route.
-    if (canonicalRoute && onUpdateCanonicalRoute) {
-      const segIdx = targetSegmentIndex !== undefined ? targetSegmentIndex : selectedSegmentIndex;
-      const currentSegments = canonicalRoute.segments || [];
-      const updatedSegments: RouteSegment[] = currentSegments.map((seg, idx) => {
-        // ONLY update the selected segment! Preserve every other segment's transportType and routingProfile!
-        if (idx === segIdx || (currentSegments.length <= 1 && segIdx === 0)) {
-          return {
-            ...seg,
-            transportType: tId,
-            status: 'stale',
-            routingProfile: getRoutingProfileForTransport(tId),
-          };
-        }
-        return seg;
-      });
-      onUpdateCanonicalRoute({
-        ...canonicalRoute,
+    if (!canonicalRoute || !onUpdateCanonicalRoute) return;
+
+    const existingSegments = canonicalRoute.segments || [];
+    const skeletonSegments: RouteSegment[] = [];
+    for (let i = 0; i < stops.length - 1; i++) {
+      const fromId = stops[i].id;
+      const toId = stops[i + 1].id;
+      skeletonSegments.push({
+        id: `seg-${fromId}-${toId}`,
+        fromStopId: fromId,
+        toStopId: toId,
+        transportType: 'car',
+        routingProfile: 'driving',
+        shapingPoints: [],
+        use3dSymbol: true,
         status: 'stale',
-        segments: updatedSegments,
+        speedMultiplier: DEFAULT_SPEED_MULTIPLIER,
+        geometry: [],
       });
     }
-  };
 
-  useEffect(() => {
-    setShowAdvancedTools(uiMode === 'advanced');
-  }, [uiMode]);
+    const baseSegments =
+      existingSegments.length > 0 ? existingSegments : skeletonSegments;
+    const preserved = preserveSegmentSettings(baseSegments, skeletonSegments);
+    if (!preserved.ok) {
+      notify.error(preserved.reason);
+      return;
+    }
+
+    const updated = updateSegmentTransportByEndpointPair(
+      preserved.segments,
+      fromStopId,
+      toStopId,
+      tId
+    );
+    if (!updated.ok) {
+      notify.error(updated.reason);
+      return;
+    }
+
+    onUpdateCanonicalRoute({
+      ...canonicalRoute,
+      status: 'stale',
+      segments: updated.segments,
+    });
+  };
 
   const syncCanonicalStops = (updatedStops: JourneyStop[]) => {
     if (!canonicalRoute || !onUpdateCanonicalRoute) return;
     const mappedStops: RouteStop[] = updatedStops.map((s, idx) => {
-      const prevStop = canonicalRoute.stops?.find((ps) => ps.id === s.id) || canonicalRoute.stops?.[idx];
+      const prevStop = canonicalRoute.stops?.find((ps) => ps.id === s.id);
       let resolvedLng: number = Number.NaN;
       let resolvedLat: number = Number.NaN;
       const trimmedQuery = s.query.trim();
@@ -255,20 +302,50 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
         query: s.query,
       };
     });
+
+    const segmentSkeletons: RouteSegment[] = [];
+    for (let i = 0; i < mappedStops.length - 1; i++) {
+      const fromId = mappedStops[i].id;
+      const toId = mappedStops[i + 1].id;
+      segmentSkeletons.push({
+        id: `seg-${Date.now()}-${i}`,
+        fromStopId: fromId,
+        toStopId: toId,
+        transportType: 'car',
+        routingProfile: 'driving',
+        shapingPoints: [],
+        use3dSymbol: true,
+        status: 'stale',
+        speedMultiplier: DEFAULT_SPEED_MULTIPLIER,
+        geometry: [],
+      });
+    }
+
+    const preserved = preserveSegmentSettings(
+      canonicalRoute.segments || [],
+      segmentSkeletons
+    );
+    if (!preserved.ok) {
+      notify.error(preserved.reason);
+      return;
+    }
+
     onUpdateCanonicalRoute({
       ...canonicalRoute,
       status: 'stale',
       stops: mappedStops,
+      segments: preserved.segments,
     });
   };
 
   const handleStopQueryChange = async (stopId: string, value: string) => {
     isUserTypingRef.current = true;
-    setStops((prev) => {
-      const next = prev.map((s) => (s.id === stopId ? { ...s, query: value, selectedPlace: null } : s));
-      syncCanonicalStops(next);
-      return next;
-    });
+    const next = stopsRef.current.map((s) =>
+      s.id === stopId ? { ...s, query: value, selectedPlace: null } : s
+    );
+    stopsRef.current = next;
+    setStops(next);
+    syncCanonicalStops(next);
     setActiveStopAutocomplete(stopId);
 
     if (searchAbortRef.current) {
@@ -286,18 +363,17 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   };
 
   const handleSelectSuggestion = (stopId: string, place: PlaceSuggestion) => {
-    setStops((prev) => {
-      const next = prev.map((s) =>
-        s.id === stopId ? { ...s, query: place.fullName, selectedPlace: place } : s
-      );
-      syncCanonicalStops(next);
-      return next;
-    });
+    const next = stopsRef.current.map((s) =>
+      s.id === stopId ? { ...s, query: place.fullName, selectedPlace: place } : s
+    );
+    stopsRef.current = next;
+    setStops(next);
+    syncCanonicalStops(next);
     setActiveStopAutocomplete(null);
     setSuggestions([]);
 
     // When the destination stop (or any selected stop) is chosen, show it immediately on the map
-    const isDestination = stopId === stops[stops.length - 1]?.id;
+    const isDestination = stopId === next[next.length - 1]?.id;
     onPreviewDestination?.({
       id: place.id,
       name: place.name,
@@ -315,24 +391,24 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       selectedPlace: null,
     };
     // Insert before destination
-    setStops((prev) => {
-      const next = [
-        ...prev.slice(0, Math.max(1, prev.length - 1)),
-        newStop,
-        prev[prev.length - 1],
-      ];
-      syncCanonicalStops(next);
-      return next;
-    });
+    const current = stopsRef.current;
+    const next = [
+      ...current.slice(0, Math.max(1, current.length - 1)),
+      newStop,
+      current[current.length - 1],
+    ];
+    stopsRef.current = next;
+    setStops(next);
+    syncCanonicalStops(next);
   };
 
   const handleRemoveStop = (stopId: string) => {
-    if (stops.length <= 2) return;
-    setStops((prev) => {
-      const next = prev.filter((s) => s.id !== stopId);
-      syncCanonicalStops(next);
-      return next;
-    });
+    const current = stopsRef.current;
+    if (current.length <= 2) return;
+    const next = current.filter((s) => s.id !== stopId);
+    stopsRef.current = next;
+    setStops(next);
+    syncCanonicalStops(next);
   };
 
   const routeErrorNotifIdRef = useRef<string | null>(null);
@@ -411,11 +487,25 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
 
       const resolvedCoords = resolvedSlots as { lng: number; lat: number; name: string }[];
 
-      // Build per-segment transport array preserving each segment's chosen mode
+      // Build per-segment transport array strictly by (fromStopId, toStopId)
+      const existingSegments = canonicalRoute?.segments || [];
       const segmentTransports: CanonicalTransportType[] = [];
-      for (let i = 0; i < resolvedCoords.length - 1; i++) {
-        const existingSeg = canonicalRoute?.segments?.[i];
-        segmentTransports.push(existingSeg?.transportType || (activeRoute.transportType as CanonicalTransportType) || 'car');
+      for (let i = 0; i < stops.length - 1; i++) {
+        const fromId = stops[i].id;
+        const toId = stops[i + 1].id;
+        const matchingSegs = existingSegments.filter(
+          (seg) => seg.fromStopId === fromId && seg.toStopId === toId
+        );
+        if (matchingSegs.length > 1) {
+          setIsBuildingRoute(false);
+          notify.error(`Ambiguous duplicate segment (${fromId} -> ${toId}).`);
+          return;
+        }
+        segmentTransports.push(
+          matchingSegs[0]?.transportType ||
+            (activeRoute.transportType as CanonicalTransportType) ||
+            'car'
+        );
       }
 
       let journeyResult: JourneyCalculationResult | null = null;
@@ -453,9 +543,9 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       const stats = calculateTrackStats(finalGeometry);
       const journeyName = `${resolvedCoords[0].name} → ${resolvedCoords[resolvedCoords.length - 1].name}`;
 
-      // Construct Canonical Route Stops and Segments
+      // Construct Canonical Route Stops using authoritative Stop IDs
       const canonicalStops: RouteStop[] = resolvedCoords.map((c, idx) => ({
-        id: canonicalRoute?.stops?.[idx]?.id || `stop-${Date.now()}-${idx}`,
+        id: stops[idx]?.id || `stop-${Date.now()}-${idx}`,
         placeName: c.name,
         customLabel: c.name,
         showLabel: true,
@@ -464,12 +554,12 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       }));
 
       // Requirement B: Each canonical segment contains only its own geometry, not the entire journey geometry!
-      const canonicalSegments: RouteSegment[] = [];
+      const rawCanonicalSegments: RouteSegment[] = [];
       for (let i = 0; i < canonicalStops.length - 1; i++) {
         const segTransport = segmentTransports[i];
         const segGeometry = journeyResult.segmentGeometries[i] || [];
-        canonicalSegments.push({
-          id: canonicalRoute?.segments?.[i]?.id || `seg-${Date.now()}-${i}`,
+        rawCanonicalSegments.push({
+          id: `seg-${Date.now()}-${i}`,
           fromStopId: canonicalStops[i].id,
           toStopId: canonicalStops[i + 1].id,
           transportType: segTransport,
@@ -477,23 +567,45 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
           shapingPoints: [],
           use3dSymbol: true,
           status: calculationStatus,
+          speedMultiplier: DEFAULT_SPEED_MULTIPLIER,
           geometry: segGeometry,
         });
       }
 
+      const preserved = preserveSegmentSettings(
+        canonicalRoute?.segments || [],
+        rawCanonicalSegments
+      );
+      if (!preserved.ok) {
+        notify.error(preserved.reason);
+        return;
+      }
+      const canonicalSegments = preserved.segments;
+
+      let committed = true;
       if (onUpdateCanonicalRoute) {
-        onUpdateCanonicalRoute({
-          id: canonicalRoute?.id || activeRoute.id,
-          name: journeyName,
-          status: calculationStatus,
-          color: activeRoute.color,
-          width: activeRoute.width,
-          style: activeRoute.style,
-          stops: canonicalStops,
-          segments: canonicalSegments,
-          calculatedGeometry: finalGeometry,
-          stats,
-        }, true);
+        committed =
+          onUpdateCanonicalRoute(
+            {
+              id: canonicalRoute?.id || activeRoute.id,
+              name: journeyName,
+              status: calculationStatus,
+              color: activeRoute.color,
+              width: activeRoute.width,
+              style: activeRoute.style,
+              basePaceSecPerKm: canonicalRoute?.basePaceSecPerKm,
+              startOffsetSec: canonicalRoute?.startOffsetSec,
+              stops: canonicalStops,
+              segments: canonicalSegments,
+              calculatedGeometry: finalGeometry,
+              stats,
+            },
+            true
+          ) !== false;
+      }
+
+      if (!committed) {
+        return;
       }
 
       const primaryTransport = segmentTransports[0] || 'car';
@@ -511,144 +623,6 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
     } finally {
       setIsBuildingRoute(false);
     }
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onImportGPX(file, { importWaypoints, createDayEndSigns });
-      e.target.value = '';
-    }
-  };
-
-  const handleReverseRoute = () => {
-    setRouteMenuOpen(false);
-    if (!activeRoute || activeRoute.points.length < 2) return;
-    const reversedPoints = [...activeRoute.points].reverse();
-    const updatedStats = calculateTrackStats(reversedPoints);
-
-    if (onUpdateCanonicalRoute && canonicalRoute) {
-      const reversedStops = canonicalRoute.stops ? [...canonicalRoute.stops].reverse() : [];
-      onUpdateCanonicalRoute({
-        ...canonicalRoute,
-        stops: reversedStops,
-        calculatedGeometry: reversedPoints,
-        stats: updatedStats,
-      });
-    }
-
-    onUpdateRoute({
-      ...activeRoute,
-      points: reversedPoints,
-      stats: updatedStats,
-    });
-  };
-
-  const handleRenameRoute = () => {
-    setRouteMenuOpen(false);
-    if (!activeRoute) return;
-    setRenameValue(activeRoute.name);
-    setIsRenamingRoute(true);
-  };
-
-  const handleConfirmRename = () => {
-    if (activeRoute && renameValue.trim()) {
-      onUpdateRoute({ ...activeRoute, name: renameValue.trim() });
-    }
-    setIsRenamingRoute(false);
-  };
-
-  const handleDuplicateRoute = () => {
-    setRouteMenuOpen(false);
-    if (onDuplicateRoute) {
-      onDuplicateRoute(activeRoute);
-    }
-  };
-
-  const handleSmoothRoute = () => {
-    setRouteMenuOpen(false);
-    if (!activeRoute || activeRoute.points.length < 3) return;
-    const smoothed = chaikinSmooth(activeRoute.points);
-    const updatedStats = calculateTrackStats(smoothed);
-    onUpdateRoute({
-      ...activeRoute,
-      points: smoothed,
-      stats: updatedStats,
-    });
-  };
-
-  const handleAddLeg = () => {
-    if (!activeRoute) return;
-    const currentLegs = activeRoute.legs || [];
-    const defaultFromIdx =
-      activeRoute.points.length > 2
-        ? Math.floor(activeRoute.points.length / 2)
-        : activeRoute.points.length > 0
-        ? activeRoute.points.length - 1
-        : 0;
-    const newLeg: RouteLeg = {
-      id: `leg-${Date.now()}`,
-      fromPointIndex: defaultFromIdx,
-      transportType: 'boat',
-      use3dSymbol: true,
-      color: activeRoute.color,
-    };
-    onUpdateRoute({
-      ...activeRoute,
-      legs: [...currentLegs, newLeg],
-    });
-    if (canonicalRoute && onUpdateCanonicalRoute) {
-      onUpdateCanonicalRoute({
-        ...canonicalRoute,
-        status: 'stale',
-      });
-    }
-  };
-
-  const handleUpdateLeg = (legId: string, patch: Partial<RouteLeg>) => {
-    if (!activeRoute) return;
-    onUpdateRoute({
-      ...activeRoute,
-      legs: (activeRoute.legs || []).map((l) => (l.id === legId ? { ...l, ...patch } : l)),
-    });
-    if (canonicalRoute && onUpdateCanonicalRoute) {
-      onUpdateCanonicalRoute({
-        ...canonicalRoute,
-        status: 'stale',
-      });
-    }
-  };
-
-  const handleDeleteLeg = (legId: string) => {
-    if (!activeRoute) return;
-    onUpdateRoute({
-      ...activeRoute,
-      legs: (activeRoute.legs || []).filter((l) => l.id !== legId),
-    });
-    if (canonicalRoute && onUpdateCanonicalRoute) {
-      onUpdateCanonicalRoute({
-        ...canonicalRoute,
-        status: 'stale',
-      });
-    }
-  };
-
-  const handleSimplifyRoute = (targetCount: number) => {
-    if (!activeRoute || activeRoute.points.length <= targetCount) return;
-    const step = activeRoute.points.length / targetCount;
-    const simplified = [];
-    for (let i = 0; i < activeRoute.points.length; i += step) {
-      simplified.push(activeRoute.points[Math.floor(i)]);
-    }
-    if (simplified[simplified.length - 1] !== activeRoute.points[activeRoute.points.length - 1]) {
-      simplified.push(activeRoute.points[activeRoute.points.length - 1]);
-    }
-    const updatedStats = calculateTrackStats(simplified);
-    onUpdateRoute({
-      ...activeRoute,
-      points: simplified,
-      stats: updatedStats,
-    });
   };
 
   return (
@@ -769,6 +743,81 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
                   ))}
                 </div>
               )}
+
+              {/* Outgoing segment controls: owned by Starting point and intermediate Stops; Destination has none */}
+              {!isEnd && (() => {
+                const nextStop = stops[idx + 1];
+                const matchingSegs = (canonicalRoute?.segments || []).filter(
+                  (seg) => seg.fromStopId === stop.id && seg.toStopId === nextStop.id
+                );
+                const outgoingSeg = matchingSegs.length === 1 ? matchingSegs[0] : undefined;
+                const currentTransport: CanonicalTransportType =
+                  outgoingSeg?.transportType || 'car';
+                const isLegacyBike = isLegacyTransport(currentTransport);
+
+                return (
+                  <div className="mt-2 pt-2 border-t border-slate-700/60 space-y-2">
+                    {matchingSegs.length > 1 && (
+                      <div className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1">
+                        Ambiguous duplicate segment ({stop.id} → {nextStop.id})
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider shrink-0">
+                        Transport
+                      </span>
+                      <select
+                        aria-label={`Transport from ${label}`}
+                        value={currentTransport}
+                        onChange={(e) => {
+                          const tId = e.target.value as CanonicalTransportType;
+                          const meta = STANDARD_TRANSPORTS.find((t) => t.id === tId);
+                          if (!meta) return;
+                          handleSelectSegmentTransportByPair(
+                            stop.id,
+                            nextStop.id,
+                            meta.id,
+                            meta.snap
+                          );
+                        }}
+                        className="bg-[#0f172a] border border-slate-700 focus:border-teal-400 rounded-lg px-2 py-1 text-[11px] text-slate-200 flex-1 min-w-0"
+                      >
+                        {isLegacyBike && (
+                          <option value="bike" disabled>
+                            Legacy: Bike
+                          </option>
+                        )}
+                        {STANDARD_TRANSPORTS.map((tm) => (
+                          <option key={tm.id} value={tm.id}>
+                            {tm.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {isLegacyBike && (
+                      <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-200">
+                        <span>Legacy: Bike (read-only)</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSelectSegmentTransportByPair(
+                              stop.id,
+                              nextStop.id,
+                              'car',
+                              'driving'
+                            )
+                          }
+                          className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-semibold cursor-pointer"
+                        >
+                          Convert to Car
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           );
         })}
@@ -783,72 +832,7 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
         </button>
       </div>
 
-      {/* 3. How are you travelling? */}
-      {activeRoute && (
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
-              HOW ARE YOU TRAVELLING?
-            </span>
-            {canonicalRoute?.segments && canonicalRoute.segments.length > 1 && (
-              <span className="text-[10px] text-slate-400">
-                Editing Leg {selectedSegmentIndex + 1} of {canonicalRoute.segments.length}
-              </span>
-            )}
-          </div>
-
-          {/* Segment selector if multi-segment */}
-          {canonicalRoute?.segments && canonicalRoute.segments.length > 1 && (
-            <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
-              {canonicalRoute.segments.map((seg, sIdx) => {
-                const fromName = canonicalRoute.stops?.find((s) => s.id === seg.fromStopId)?.placeName || `Stop ${sIdx + 1}`;
-                const toName = canonicalRoute.stops?.find((s) => s.id === seg.toStopId)?.placeName || `Stop ${sIdx + 2}`;
-                const isSegActive = selectedSegmentIndex === sIdx;
-                return (
-                  <button
-                    key={seg.id}
-                    type="button"
-                    onClick={() => setSelectedSegmentIndex(sIdx)}
-                    className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold border transition-all whitespace-nowrap cursor-pointer ${
-                      isSegActive
-                        ? 'border-teal-500 bg-teal-500/15 text-teal-300 shadow-sm'
-                        : 'border-slate-700 bg-slate-800 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Leg {sIdx + 1}: {fromName} → {toName} ({seg.transportType})
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="grid grid-cols-3 gap-2">
-            {SIMPLE_TRANSPORTS.map((item) => {
-              const currentTransport = canonicalRoute?.segments?.[selectedSegmentIndex]?.transportType || activeRoute.transportType || 'car';
-              const isSelected = currentTransport === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    handleSelectTransport(item.id, item.snap, selectedSegmentIndex);
-                  }}
-                  className={`p-3 rounded-xl border flex flex-col items-center justify-center space-y-1.5 transition-all duration-200 cursor-pointer ${
-                    isSelected
-                      ? 'bg-teal-500/15 border-teal-500 ring-2 ring-teal-500 text-teal-400 font-bold'
-                      : 'bg-[#1e293b] border-slate-700 text-slate-300 hover:border-teal-400'
-                  }`}
-                >
-                  {item.icon}
-                  <span className="text-xs">{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* 4. Create My Route Primary CTA */}
+      {/* 3. Create My Route Primary CTA */}
       <div className="space-y-2">
         {canonicalRoute?.status === 'stale' && (
           <div
@@ -856,7 +840,7 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
             className="flex items-center space-x-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs"
           >
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>Route modified — recalculation needed to refresh preview</span>
+            <span>Route modified — recalculate to update preview &amp; duration</span>
           </div>
         )}
 
@@ -879,40 +863,6 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
               </>
             )}
           </button>
-
-          {/* Speed chips accessible in Route tab */}
-          {canonicalRoute?.status === 'calculated' && activeRoute && activeRoute.points.length >= 2 && (
-            <div className="flex items-center justify-between p-2 rounded-xl bg-slate-900 border border-slate-800">
-              <span className="text-[11px] font-semibold text-slate-300">Preview Speed</span>
-              <div
-                className="flex items-center space-x-1 bg-slate-800/80 p-0.5 rounded-lg border border-slate-700/60"
-                role="radiogroup"
-                aria-label="Playback Speed"
-              >
-                {(['slow', 'normal', 'fast'] as const).map((spd) => {
-                  const isSelected = (quickPreviewSpeed || 'normal') === spd;
-                  const label = spd === 'slow' ? 'Slow (30)' : spd === 'normal' ? 'Normal (60)' : 'Fast (120)';
-                  return (
-                    <button
-                      key={spd}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      data-testid={`speed-chip-${spd}`}
-                      onClick={() => onSetQuickPreviewSpeed?.(spd)}
-                      className={`px-2 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-teal-500 text-slate-950 shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
 
         {canonicalRoute?.status === 'calculated' && activeRoute && activeRoute.points.length >= 2 && (
@@ -926,449 +876,304 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
                 onClick={onNext}
                 className="font-bold underline hover:text-teal-200 cursor-pointer"
               >
-                Next: Camera →
+                Next: Map →
               </button>
             )}
           </div>
         )}
       </div>
 
-      {/* 5. Progressive Disclosure: Advanced Route Tools */}
-      <div className="pt-2 border-t border-slate-800">
-        <button
-          type="button"
-          onClick={() => setShowAdvancedTools(!showAdvancedTools)}
-          className="text-xs font-semibold text-slate-400 hover:text-teal-400 flex items-center space-x-1.5 cursor-pointer"
-        >
-          <span>{showAdvancedTools ? '▾' : '▸'} Advanced route & GPX tools</span>
-        </button>
-
-        {showAdvancedTools && (
-          <div className="mt-3 space-y-4 pt-2">
-            {/* Snap to Roads Toggle */}
-            <div className="group">
-              <div className="group-title flex items-center justify-between">
-                <span>Map click drawing mode</span>
-                {snapProfile !== 'off' && (
-                  <span className="text-[10px] text-teal-400 font-semibold uppercase tracking-wider">
-                    Auto-Routing
-                  </span>
-                )}
-              </div>
-              <div className="seg" role="group" aria-label="Snap to roads">
-                <button
-                  aria-pressed={snapProfile === 'off'}
-                  onClick={() => onSetSnapProfile('off')}
-                  title="Freehand drawing with smooth curves"
-                >
-                  Freehand
-                </button>
-                <button
-                  aria-pressed={snapProfile === 'driving'}
-                  onClick={() => onSetSnapProfile('driving')}
-                  title="Follow roads for driving"
-                >
-                  Car
-                </button>
-                <button
-                  aria-pressed={snapProfile === 'cycling'}
-                  onClick={() => onSetSnapProfile('cycling')}
-                  title="Follow bike paths and secondary roads"
-                >
-                  Bike
-                </button>
-                <button
-                  aria-pressed={snapProfile === 'walking'}
-                  onClick={() => onSetSnapProfile('walking')}
-                  title="Follow pedestrian paths and trails"
-                >
-                  Walk
-                </button>
-              </div>
-
-              {snapProfile !== 'off' && (
-                <div className="space-y-1.5 pt-2 border-t border-[var(--border)] mt-2">
-                  <div className="flex justify-between items-center text-[10px]">
-                    <span className="text-[var(--text)] font-medium">Point spacing</span>
-                    <span className="font-mono font-semibold text-teal-400">
-                      {routingInterval === 'auto' || !routingInterval
-                        ? 'Auto (road curves)'
-                        : `Every ${
-                            routingInterval < 1
-                              ? routingInterval.toFixed(1)
-                              : routingInterval.toFixed(routingInterval % 1 === 0 ? 0 : 1)
-                          } km`}
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => onSetRoutingInterval?.('auto')}
-                      className={`px-2 py-1 rounded text-[10px] font-semibold border transition-all ${
-                        routingInterval === 'auto' || !routingInterval
-                          ? 'border-teal-500 bg-teal-500/15 text-teal-400'
-                          : 'border-slate-700 bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      Auto
-                    </button>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={20}
-                      step={0.1}
-                      value={typeof routingInterval === 'number' ? routingInterval : 1.0}
-                      onChange={(e) => onSetRoutingInterval?.(parseFloat(e.target.value))}
-                      className="flex-1 h-1.5 bg-slate-700 rounded appearance-none cursor-pointer accent-teal-500"
-                    />
-                  </div>
-                </div>
-              )}
+      {/* B. Animation Duration */}
+      <div className="space-y-3 pt-2 border-t border-slate-800" data-testid="route-duration-section">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase">
+            LENGTH ?
+          </span>
+          <span className="text-[11px] font-mono text-slate-400" data-testid="selected-duration-label">
+            {formatDurationDisplay(duration)} s
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5">
+          {/* Short: 20s */}
+          <button
+            type="button"
+            data-testid="duration-preset-short"
+            onClick={() => onSetDuration?.(20, 20)}
+            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
+              durationPreset !== 'custom' && (durationPreset === 20 || duration === 20)
+                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
+                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
+            }`}
+          >
+            <div className="text-left">
+              <strong className="text-xs block">Short</strong>
+              <span className="text-[10px] text-slate-400">Fast overview</span>
             </div>
+            <span className="font-mono text-sm font-bold">20 s</span>
+          </button>
 
-            {/* GPX / KML Upload Dropzone */}
-            <div className="space-y-2">
-              <label
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const file = e.dataTransfer.files?.[0];
-                  if (file) onImportGPX(file, { importWaypoints, createDayEndSigns });
-                }}
-                className="border-2 border-dashed border-slate-700 hover:border-teal-400 rounded-xl p-3 flex flex-col items-center justify-center cursor-pointer transition-colors group bg-[#1e293b]/60 text-center"
-              >
-                <Upload className="w-5 h-5 text-slate-400 group-hover:text-teal-400 mb-1.5 transition-colors" />
-                <span className="font-semibold text-slate-200">Drop GPX, KML, KMZ or IGC</span>
-                <span className="text-[10px] text-slate-400 mt-0.5">
-                  Auto-imports tracks, waypoints & elevation
-                </span>
+          {/* Normal: 40s (Default & Recommended) */}
+          <button
+            type="button"
+            data-testid="duration-preset-normal"
+            onClick={() => onSetDuration?.(40, 40)}
+            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
+              durationPreset !== 'custom' && (durationPreset === 40 || duration === 40)
+                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
+                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
+            }`}
+          >
+            <div className="text-left">
+              <strong className="text-xs block">Normal (Recommended)</strong>
+              <span className="text-[10px] text-slate-400">Standard pace</span>
+            </div>
+            <span className="font-mono text-sm font-bold">40 s</span>
+          </button>
+
+          {/* Long: 60s */}
+          <button
+            type="button"
+            data-testid="duration-preset-long"
+            onClick={() => onSetDuration?.(60, 60)}
+            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
+              durationPreset !== 'custom' && (durationPreset === 60 || duration === 60)
+                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
+                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
+            }`}
+          >
+            <div className="text-left">
+              <strong className="text-xs block">Long</strong>
+              <span className="text-[10px] text-slate-400">Cinematic detailed</span>
+            </div>
+            <span className="font-mono text-sm font-bold">60 s</span>
+          </button>
+
+          {/* Custom */}
+          <button
+            type="button"
+            data-testid="duration-preset-custom"
+            onClick={() => {
+              const parsed = parseInt(customDurationText, 10);
+              const targetDur = Number.isFinite(parsed)
+                ? Math.max(5, Math.min(300, parsed))
+                : Math.max(5, Math.min(300, Math.round(duration)));
+              setCustomDurationText(String(targetDur));
+              onSetDuration?.(targetDur, 'custom');
+            }}
+            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
+              durationPreset === 'custom'
+                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
+                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
+            }`}
+          >
+            <div className="text-left">
+              <strong className="text-xs block">Custom</strong>
+              <span className="text-[10px] text-slate-400">User specified</span>
+            </div>
+            <span className="font-mono text-sm font-bold">{formatDurationDisplay(duration)} s</span>
+          </button>
+        </div>
+
+        {/* Custom duration slider / input */}
+        {durationPreset === 'custom' && (
+          <div className="mt-2 p-3 bg-[#1e293b] border border-slate-700 rounded-xl space-y-2">
+            <div className="flex justify-between items-center text-xs text-slate-300">
+              <span>Set custom length:</span>
+              <div className="flex items-center space-x-1 font-mono">
                 <input
-                  type="file"
-                  accept=".gpx,.kml,.kmz,.igc,application/gpx+xml,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz"
-                  onChange={handleFileUpload}
-                  className="hidden"
+                  type="number"
+                  aria-label="Custom animation duration in seconds"
+                  data-testid="custom-duration-input"
+                  min="5"
+                  max="300"
+                  value={customDurationText}
+                  onFocus={() => {
+                    isEditingCustomDurationRef.current = true;
+                  }}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setCustomDurationText(raw);
+                    const parsed = parseInt(raw, 10);
+                    if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 300) {
+                      onSetDuration?.(parsed, 'custom');
+                    }
+                  }}
+                  onBlur={() => {
+                    isEditingCustomDurationRef.current = false;
+                    const parsed = parseInt(customDurationText, 10);
+                    const clamped = Number.isFinite(parsed)
+                      ? Math.max(5, Math.min(300, parsed))
+                      : Math.max(5, Math.min(300, Math.round(duration)));
+                    setCustomDurationText(String(clamped));
+                    if (clamped !== duration) {
+                      onSetDuration?.(clamped, 'custom');
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const parsed = parseInt(customDurationText, 10);
+                      const clamped = Number.isFinite(parsed)
+                        ? Math.max(5, Math.min(300, parsed))
+                        : Math.max(5, Math.min(300, Math.round(duration)));
+                      setCustomDurationText(String(clamped));
+                      onSetDuration?.(clamped, 'custom');
+                    }
+                  }}
+                  className="w-16 bg-slate-800 border border-slate-600 rounded px-2 py-0.5 text-center text-teal-400 font-bold"
                 />
-              </label>
-
-              <div className="flex flex-col space-y-1 px-1">
-                <label className="flex items-center space-x-2 text-[11px] text-slate-400 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={importWaypoints}
-                    onChange={(e) => setImportWaypoints(e.target.checked)}
-                    className="rounded border-slate-700"
-                  />
-                  <span>Import waypoints as signs</span>
-                </label>
-                <label className="flex items-center space-x-2 text-[11px] text-slate-400 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={createDayEndSigns}
-                    onChange={(e) => setCreateDayEndSigns(e.target.checked)}
-                    className="rounded border-slate-700"
-                  />
-                  <span>Place a sign at each day's end</span>
-                </label>
+                <span>sec</span>
               </div>
             </div>
-
-            {/* Routes List */}
-            <div className="group">
-              <div className="group-title flex items-center justify-between">
-                <span>Routes ({routes.length} / 6)</span>
-                {routes.length < 6 && (
-                  <button
-                    onClick={onAddRoute}
-                    className="flex items-center space-x-1 text-teal-400 hover:opacity-80 font-semibold"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Route</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                {routes.map((r) => (
-                  <div
-                    key={r.id}
-                    onClick={() => onSelectRoute(r.id)}
-                    className={`p-2.5 rounded-lg border cursor-pointer transition-all flex items-center justify-between ${
-                      r.id === activeRouteId
-                        ? 'border-teal-500 bg-teal-500/10'
-                        : 'border-slate-700 bg-[#1e293b]'
-                    }`}
-                  >
-                    <div className="flex items-center space-x-2.5">
-                      <span
-                        className="w-3.5 h-3.5 rounded-full border border-black/20 shrink-0"
-                        style={{ backgroundColor: r.color }}
-                      />
-                      <div>
-                        <div className="font-semibold text-slate-200 leading-tight">{r.name}</div>
-                        <div className="text-[10px] text-slate-400">
-                          {r.points.length} points
-                          {r.stats?.distanceKm ? ` · ${r.stats.distanceKm} km` : ''}
-                        </div>
-                      </div>
-                    </div>
-
-                    {routes.length > 1 && onDeleteRoute && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteRoute(r.id);
-                        }}
-                        className="p-1 text-slate-400 hover:text-red-400 transition-colors"
-                        title="Delete route"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
+            <input
+              type="range"
+              aria-label="Custom animation duration slider"
+              data-testid="custom-duration-slider"
+              min="5"
+              max="300"
+              step="1"
+              value={Math.max(5, Math.min(300, Math.round(duration)))}
+              onPointerDown={() => onStartInteraction?.()}
+              onPointerUp={() => onEndInteraction?.()}
+              onLostPointerCapture={() => onEndInteraction?.()}
+              onPointerCancel={() => onCancelInteraction?.()}
+              onKeyDown={(e) => {
+                if (
+                  [
+                    'ArrowLeft',
+                    'ArrowRight',
+                    'ArrowUp',
+                    'ArrowDown',
+                    'Home',
+                    'End',
+                    'PageUp',
+                    'PageDown',
+                  ].includes(e.key) &&
+                  !isSliderKeyActiveRef.current
+                ) {
+                  isSliderKeyActiveRef.current = true;
+                  onStartInteraction?.();
+                }
+              }}
+              onKeyUp={() => {
+                if (isSliderKeyActiveRef.current) {
+                  isSliderKeyActiveRef.current = false;
+                  onEndInteraction?.();
+                }
+              }}
+              onBlur={() => {
+                isSliderKeyActiveRef.current = false;
+                onEndInteraction?.();
+              }}
+              onChange={(e) => {
+                const val = Math.max(5, Math.min(300, parseInt(e.target.value, 10) || 40));
+                setCustomDurationText(String(val));
+                onMoveInteraction?.();
+                onSetDuration?.(val, 'custom');
+              }}
+              className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+            />
+            <div className="flex justify-between text-[10px] text-slate-500">
+              <span>5s</span>
+              <span>150s</span>
+              <span>300s (5 min)</span>
             </div>
-
-            {/* Active Route Advanced Controls */}
-            {activeRoute && (
-              <div className="group space-y-3 pt-2 border-t border-slate-800">
-                <div className="flex items-center justify-between relative">
-                  {isRenamingRoute ? (
-                    <div className="flex items-center gap-1.5 flex-1 mr-2">
-                      <input
-                        type="text"
-                        value={renameValue}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleConfirmRename();
-                          if (e.key === 'Escape') setIsRenamingRoute(false);
-                        }}
-                        autoFocus
-                        aria-label="New route name"
-                        className="flex-1 min-w-0 px-2 py-1 rounded bg-[#0f172a] border border-teal-500 text-xs text-slate-100"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleConfirmRename}
-                        className="px-2 py-1 rounded bg-teal-500 text-slate-950 font-bold text-[11px]"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIsRenamingRoute(false)}
-                        className="px-2 py-1 rounded bg-slate-800 text-slate-300 text-[11px]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="font-semibold text-slate-200 truncate max-w-[130px]">
-                      {activeRoute.name}
-                    </span>
-                  )}
-                  <div className="flex items-center space-x-1">
-                    {onFitRoute && activeRoute.points.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => onFitRoute(activeRoute)}
-                        className="flex items-center space-x-1 px-2 py-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-[11px] font-medium text-slate-200"
-                      >
-                        <Maximize2 className="w-3 h-3 text-teal-400" />
-                        <span>Show route</span>
-                      </button>
-                    )}
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setRouteMenuOpen(!routeMenuOpen)}
-                        className="p-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200"
-                      >
-                        <MoreHorizontal className="w-3.5 h-3.5" />
-                      </button>
-
-                      {routeMenuOpen && (
-                        <div className="absolute right-0 top-full mt-1 w-44 bg-[#0f172a] border border-slate-700 rounded-lg shadow-xl py-1 z-30 text-[11px] space-y-0.5">
-                          <button
-                            onClick={handleRenameRoute}
-                            className="w-full px-2.5 py-1.5 text-left flex items-center space-x-2 hover:bg-slate-800 text-slate-200"
-                          >
-                            <Edit2 className="w-3.5 h-3.5 text-slate-400" />
-                            <span>Rename</span>
-                          </button>
-                          {onDuplicateRoute && (
-                            <button
-                              onClick={handleDuplicateRoute}
-                              className="w-full px-2.5 py-1.5 text-left flex items-center space-x-2 hover:bg-slate-800 text-slate-200"
-                            >
-                              <Copy className="w-3.5 h-3.5 text-slate-400" />
-                              <span>Duplicate as new route</span>
-                            </button>
-                          )}
-                          {activeRoute.points.length > 2 && (
-                            <button
-                              onClick={handleSmoothRoute}
-                              className="w-full px-2.5 py-1.5 text-left flex items-center space-x-2 hover:bg-slate-800 text-slate-200"
-                            >
-                              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                              <span>Make it smooth</span>
-                            </button>
-                          )}
-                          {activeRoute.points.length > 1 && (
-                            <button
-                              onClick={handleReverseRoute}
-                              className="w-full px-2.5 py-1.5 text-left flex items-center space-x-2 hover:bg-slate-800 text-slate-200"
-                            >
-                              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-                              <span>Reverse route</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Multi-Leg Trip Modes */}
-                <div className="space-y-1.5 p-2 bg-[#1e293b] rounded-lg border border-slate-700">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[11px] text-slate-200">
-                      Multi-leg transport
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleAddLeg}
-                      className="flex items-center space-x-1 text-teal-400 font-semibold text-[10px] hover:underline"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>New leg</span>
-                    </button>
-                  </div>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {activeRoute.legs?.map((leg) => (
-                      <div
-                        key={leg.id}
-                        className="flex items-center justify-between gap-1.5 p-1.5 bg-[#0f172a] rounded text-[10px]"
-                      >
-                        <select
-                          value={leg.transportType}
-                          onChange={(e) =>
-                            handleUpdateLeg(leg.id, { transportType: e.target.value as any })
-                          }
-                          className="bg-slate-800 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-slate-200 flex-1 min-w-0"
-                        >
-                          {CANONICAL_TRANSPORTS.map((tm) => (
-                            <option key={tm.id} value={tm.id}>
-                              {tm.label} ({tm.routingDescription})
-                            </option>
-                          ))}
-                        </select>
-                        <label className="flex items-center space-x-1 text-slate-400 shrink-0">
-                          <span>pt#</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={Math.max(1, activeRoute.points.length)}
-                            value={leg.fromPointIndex + 1}
-                            onChange={(e) =>
-                              handleUpdateLeg(leg.id, {
-                                fromPointIndex: Math.max(0, Number(e.target.value) - 1),
-                              })
-                            }
-                            className="w-11 bg-slate-800 border border-slate-700 rounded px-1 py-0.5 text-[10px] text-slate-200 text-center"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteLeg(leg.id)}
-                          className="text-slate-400 hover:text-red-400 p-0.5"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Canonical 6 Transport Modes & Routing Engines */}
-                <div className="space-y-1.5">
-                  <div className="group-title flex items-center justify-between">
-                    <span>Transport mode & routing engine</span>
-                    <span className="text-[10px] text-teal-400 capitalize font-medium">
-                      {CANONICAL_TRANSPORTS.find((t) => t.id === (activeRoute.transportType || 'car'))?.label || 'Car'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#1e293b] rounded-lg border border-slate-700">
-                    {CANONICAL_TRANSPORTS.map((tm) => {
-                      const isSelected = (activeRoute.transportType || 'car') === tm.id;
-                      return (
-                        <button
-                          key={tm.id}
-                          type="button"
-                          onClick={() => handleSelectTransport(tm.id, tm.snap)}
-                          className={`p-2 rounded-lg border flex flex-col items-center justify-center space-y-1 transition-all ${
-                            isSelected
-                              ? 'border-teal-500 bg-teal-500/15 text-teal-400 font-semibold shadow-sm'
-                              : 'border-slate-700 bg-[#0f172a] text-slate-300 hover:border-slate-600 hover:text-slate-100'
-                          }`}
-                        >
-                          {tm.icon}
-                          <span className="text-[10px] font-semibold">{tm.label}</span>
-                          <span className="text-[8px] text-slate-400">{tm.routingDescription}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Detail Slider */}
-                {activeRoute.points.length > 50 && (
-                  <div className="space-y-1">
-                    <div className="flex justify-between group-title">
-                      <span>Route detail (simplify)</span>
-                      <output>{activeRoute.points.length} pts</output>
-                    </div>
-                    <input
-                      type="range"
-                      min={30}
-                      max={Math.max(100, activeRoute.points.length)}
-                      value={activeRoute.points.length}
-                      onChange={(e) => handleSimplifyRoute(Number(e.target.value))}
-                      className="range"
-                    />
-                  </div>
-                )}
-
-                <ElevationProfileChart points={activeRoute.points} color={activeRoute.color} />
-
-                <div className="p-2 rounded-lg bg-[#1e293b] border border-slate-700">
-                  <label className="flex items-center space-x-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={activeRoute.hideLine || false}
-                      onChange={(e) => onUpdateRoute({ ...activeRoute, hideLine: e.target.checked })}
-                      className="rounded border-slate-700"
-                    />
-                    <span className="flex items-center space-x-1.5 text-[11px] font-medium text-slate-200">
-                      <EyeOff className="w-3.5 h-3.5 text-slate-400" />
-                      <span>No line (show moving symbol only)</span>
-                    </span>
-                  </label>
-                </div>
-
-                {activeRoute.points.length > 0 && (
-                  <button
-                    onClick={() => onUpdateRoute({ ...activeRoute, points: [], stats: undefined })}
-                    className="btn block text-red-400 hover:text-red-300 border-red-500/20 hover:border-red-500/40"
-                  >
-                    Clear {activeRoute.points.length} points
-                  </button>
-                )}
-              </div>
-            )}
           </div>
         )}
       </div>
+
+      {/* C. Camera Movement */}
+      <div className="space-y-3 pt-2 border-t border-slate-800" data-testid="route-camera-section">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase">
+            CAMERA ?
+          </span>
+          <span className="text-[11px] font-mono text-slate-500 capitalize">
+            {cameraPreset.replace(/_/g, ' ')}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          {/* Preset 1: Fly Along */}
+          <button
+            type="button"
+            data-testid="camera-preset-fly-along"
+            onClick={() => onSetCameraPreset?.('fly_along')}
+            className={`flex flex-col items-center justify-center p-3.5 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
+              cameraPreset === 'fly_along'
+                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
+                : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
+            }`}
+          >
+            <div className="w-10 h-7.5 flex items-center justify-center mb-2">
+              <svg width="40" height="30" viewBox="0 0 40 30" fill="none" className="text-teal-400">
+                <path
+                  d="M5 25 C 15 22, 20 12, 35 6"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeDasharray="2 2"
+                />
+                <polygon points="35,6 27,6 31,12" fill="currentColor" />
+                <circle cx="10" cy="23" r="2.5" fill="#f97316" />
+              </svg>
+            </div>
+            <strong
+              className={`text-xs font-bold leading-tight ${
+                cameraPreset === 'fly_along' ? 'text-teal-400' : 'text-slate-200'
+              }`}
+            >
+              Fly Along
+            </strong>
+            <span className="text-[10px] text-slate-400 mt-1 leading-snug line-clamp-2">
+              Follows direction of travel
+            </span>
+          </button>
+
+          {/* Preset 2: Whole Tour */}
+          <button
+            type="button"
+            data-testid="camera-preset-whole-tour"
+            onClick={() => onSetCameraPreset?.('whole_tour')}
+            className={`flex flex-col items-center justify-center p-3.5 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
+              cameraPreset === 'whole_tour'
+                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
+                : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
+            }`}
+          >
+            <div className="w-10 h-7.5 flex items-center justify-center mb-2">
+              <svg width="40" height="30" viewBox="0 0 40 30" fill="none" className="text-teal-400">
+                <rect x="6" y="5" width="28" height="20" rx="3" stroke="#475569" strokeWidth="1.5" strokeDasharray="2 2" />
+                <path d="M10 20 Q 20 8 30 18" stroke="#14b8a6" strokeWidth="2" strokeLinecap="round" />
+                <circle cx="10" cy="20" r="2" fill="#14b8a6" />
+                <circle cx="30" cy="18" r="2" fill="#ef4444" />
+              </svg>
+            </div>
+            <strong
+              className={`text-xs font-bold leading-tight ${
+                cameraPreset === 'whole_tour' ? 'text-teal-400' : 'text-slate-200'
+              }`}
+            >
+              Whole Tour
+            </strong>
+            <span className="text-[10px] text-slate-400 mt-1 leading-snug line-clamp-2">
+              Shows complete route overview
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {onNext && (
+        <div className="pt-4 mt-auto border-t border-slate-800 flex justify-end">
+          <button
+            type="button"
+            onClick={onNext}
+            className="px-6 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-sm shadow-lg shadow-teal-500/20 transition-all flex items-center space-x-2 cursor-pointer"
+          >
+            <span>Next: Map</span>
+            <span>→</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 });

@@ -15,18 +15,30 @@ import {
   DestinationPreview,
   CanonicalRoute,
   Scene,
-  QuickPreviewSpeed,
   QuickPreviewState,
-  computeQuickPreviewDurationSeconds,
 } from '../types';
 import { CatmullRom3DPath } from '../utils/catmullRom3DPath';
 import { getAdaptedCanonicalRoute } from '../utils/routeAdapter';
+import {
+  applySegmentSpeedUpdate,
+  applyTotalDurationCalculatedRouteTiming,
+  getGlobalTimeForScene,
+  lookupProjectTimelineState,
+  lookupQuickPreviewDistanceProgress,
+  precomputeProjectTimeline,
+  precomputeQuickPreviewTiming,
+  rebaseRouteTimingForSceneDuration,
+  rebaseRouteTimingForScenes,
+  resolveInitialLastCalculatedRoute,
+  resolveProjectFps,
+  formatDurationDisplay,
+} from '../utils/routeTiming';
+import { shouldHandleGlobalShortcut } from '../utils/keyboardShortcuts';
 import { projectStorage } from '../utils/indexedDbStorage';
 import { MapViewer, MapViewerHandle } from './MapViewer';
 import { RouteEditorPanel } from './RouteEditorPanel';
 import { SignsEditorPanel } from './SignsEditorPanel';
 import { OverlaysEditorPanel } from './OverlaysEditorPanel';
-import { CameraEditorPanel } from './CameraEditorPanel';
 import { MobileSheetHeader, MobileBottomStageBar } from './MobileStageNav';
 import { TabletDrawerContainer } from './TabletDrawerContainer';
 import {
@@ -101,12 +113,6 @@ const ThemeSwatch: React.FC<{ info: MapTheme }> = ({ info }) => {
   );
 };
 
-function formatTimeSec(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = (sec % 60).toFixed(1);
-  return `${m}:${Number(s) < 10 ? '0' : ''}${s}`;
-}
-
 export const EditorPage: React.FC<EditorPageProps> = ({
   project,
   onUpdateProject,
@@ -124,7 +130,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   if (!isPlaying) {
     currentTimeRef.current = currentTime;
   }
-  const [playbackSpeed, setPlaybackSpeed] = useState<0.5 | 1 | 2>(1);
   const [moreThemesOpen, setMoreThemesOpen] = useState(false);
   const [snapProfile, setSnapProfile] = useState<SnapProfile>('driving');
   const [routingInterval, setRoutingInterval] = useState<number | 'auto'>(0.1);
@@ -136,7 +141,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   const [mobileSheetSnap, setMobileSheetSnap] = useState<MobileSheetSnap>('split');
   const [lastStepByStage, setLastStepByStage] = useState<Record<MobileStageId, StepId>>({
     journey: 'route',
-    style: 'camera',
+    style: 'map',
     personalize: 'title',
     video: 'preview',
   });
@@ -158,20 +163,70 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
   // Command+Z Undo / Redo action history stack (Unified project-wide, max 20 entries)
   const MAX_UNDO_ENTRIES = 20;
-  const undoStackRef = useRef<MapProject[]>([]);
-  const redoStackRef = useRef<MapProject[]>([]);
+  type HistoryEntry = {
+    project: MapProject;
+    lastCalculatedRoute: CanonicalRoute | null;
+  };
+  const undoStackRef = useRef<HistoryEntry[]>([]);
+  const redoStackRef = useRef<HistoryEntry[]>([]);
   const isInteractionActiveRef = useRef<boolean>(false);
   const hasInteractionMovedRef = useRef<boolean>(false);
-  const preInteractionSnapshotRef = useRef<MapProject | null>(null);
+  const preInteractionSnapshotRef = useRef<HistoryEntry | null>(null);
   const projectRef = useRef(project);
   projectRef.current = project;
+  const lastCalculatedRouteRef = useRef<CanonicalRoute | null>(null);
+  const lastCalculatedProjectIdRef = useRef<string>(project.id);
+  const lastCalculatedInitAttemptedRef = useRef<boolean>(false);
+  if (lastCalculatedProjectIdRef.current !== project.id) {
+    lastCalculatedProjectIdRef.current = project.id;
+    lastCalculatedRouteRef.current = null;
+    lastCalculatedInitAttemptedRef.current = false;
+  }
+  const currentCanonicalForRef = project.routes?.[0];
+  if (
+    !currentCanonicalForRef?.calculatedGeometry ||
+    currentCanonicalForRef.calculatedGeometry.length < 2
+  ) {
+    lastCalculatedRouteRef.current = null;
+  } else if (currentCanonicalForRef.status === 'calculated') {
+    const resolvedBaseline = resolveInitialLastCalculatedRoute(
+      currentCanonicalForRef,
+      project.scenes,
+      resolveProjectFps(project.fps)
+    );
+    if (resolvedBaseline) {
+      lastCalculatedRouteRef.current = resolvedBaseline;
+    }
+    lastCalculatedInitAttemptedRef.current = true;
+  } else if (
+    currentCanonicalForRef.status === 'stale' &&
+    lastCalculatedRouteRef.current === null &&
+    !lastCalculatedInitAttemptedRef.current
+  ) {
+    lastCalculatedInitAttemptedRef.current = true;
+    const resolvedBaseline = resolveInitialLastCalculatedRoute(
+      currentCanonicalForRef,
+      project.scenes,
+      resolveProjectFps(project.fps)
+    );
+    if (resolvedBaseline) {
+      lastCalculatedRouteRef.current = resolvedBaseline;
+    }
+  }
+
+  const captureHistoryEntry = (): HistoryEntry => ({
+    project: JSON.parse(JSON.stringify(projectRef.current)),
+    lastCalculatedRoute: lastCalculatedRouteRef.current
+      ? JSON.parse(JSON.stringify(lastCalculatedRouteRef.current))
+      : null,
+  });
 
   // Explicit drag interaction lifecycle handling:
   // 1. Pointer-down starts tracking, but does not yet create a history entry
   const beginTrackingInteraction = () => {
     isInteractionActiveRef.current = true;
     hasInteractionMovedRef.current = false;
-    preInteractionSnapshotRef.current = JSON.parse(JSON.stringify(projectRef.current));
+    preInteractionSnapshotRef.current = captureHistoryEntry();
   };
 
   // 2. The first actual position change captures the pre-drag project snapshot
@@ -200,19 +255,20 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   // Restores the project back to the pre-drag snapshot and removes the pending undo entry
   const cancelTrackingInteraction = () => {
     if (!isInteractionActiveRef.current) return;
-    const snapshotToRestore = preInteractionSnapshotRef.current;
+    const entryToRestore = preInteractionSnapshotRef.current;
     const hadMoved = hasInteractionMovedRef.current;
 
     isInteractionActiveRef.current = false;
     hasInteractionMovedRef.current = false;
     preInteractionSnapshotRef.current = null;
 
-    if (hadMoved && snapshotToRestore) {
+    if (hadMoved && entryToRestore) {
       if (undoStackRef.current.length > 0) {
         undoStackRef.current.pop();
       }
+      lastCalculatedRouteRef.current = entryToRestore.lastCalculatedRoute;
       onUpdateProject((_prev) => ({
-        ...snapshotToRestore,
+        ...entryToRestore.project,
         updatedAt: Date.now(),
       }));
     }
@@ -223,9 +279,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   const pushUndoSnapshot = () => {
     if (isInteractionActiveRef.current) return;
 
-    // Capture complete immutable snapshot of project document
-    const snapshot: MapProject = JSON.parse(JSON.stringify(projectRef.current));
-    undoStackRef.current.push(snapshot);
+    undoStackRef.current.push(captureHistoryEntry());
     if (undoStackRef.current.length > MAX_UNDO_ENTRIES) {
       undoStackRef.current.shift();
     }
@@ -236,15 +290,19 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     // Prevent Undo during an active drag interaction
     if (isInteractionActiveRef.current) return;
     if (undoStackRef.current.length === 0) return;
-    const previousSnapshot: MapProject = undoStackRef.current.pop()!;
-    const currentSnapshot: MapProject = JSON.parse(JSON.stringify(projectRef.current));
-    redoStackRef.current.push(currentSnapshot);
+    const previousEntry: HistoryEntry = undoStackRef.current.pop()!;
+    redoStackRef.current.push(captureHistoryEntry());
     if (redoStackRef.current.length > MAX_UNDO_ENTRIES) {
       redoStackRef.current.shift();
     }
 
+    lastCalculatedRouteRef.current =
+      previousEntry.project.routes?.[0]?.status === 'calculated'
+        ? previousEntry.project.routes[0]
+        : previousEntry.lastCalculatedRoute;
+
     onUpdateProject((_prev) => ({
-      ...previousSnapshot,
+      ...previousEntry.project,
       updatedAt: Date.now(),
     }));
   };
@@ -253,15 +311,19 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     // Prevent Redo during an active drag interaction
     if (isInteractionActiveRef.current) return;
     if (redoStackRef.current.length === 0) return;
-    const nextSnapshot: MapProject = redoStackRef.current.pop()!;
-    const currentSnapshot: MapProject = JSON.parse(JSON.stringify(projectRef.current));
-    undoStackRef.current.push(currentSnapshot);
+    const nextEntry: HistoryEntry = redoStackRef.current.pop()!;
+    undoStackRef.current.push(captureHistoryEntry());
     if (undoStackRef.current.length > MAX_UNDO_ENTRIES) {
       undoStackRef.current.shift();
     }
 
+    lastCalculatedRouteRef.current =
+      nextEntry.project.routes?.[0]?.status === 'calculated'
+        ? nextEntry.project.routes[0]
+        : nextEntry.lastCalculatedRoute;
+
     onUpdateProject((_prev) => ({
-      ...nextSnapshot,
+      ...nextEntry.project,
       updatedAt: Date.now(),
     }));
   };
@@ -317,10 +379,9 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     [canonicalRoute]
   );
 
-  // Quick Route Preview state
+  // Quick Route Preview state (controlled by authoritative scene Length)
   const [quickPreviewState, setQuickPreviewState] = useState<QuickPreviewState>('idle');
   const [quickPreviewProgress, setQuickPreviewProgress] = useState<number>(0);
-  const [quickPreviewSpeed, setQuickPreviewSpeed] = useState<QuickPreviewSpeed>('normal');
 
   const previewRafRef = useRef<number | null>(null);
   const previewLastTimeRef = useRef<number>(0);
@@ -328,6 +389,23 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   if (quickPreviewState !== 'playing') {
     previewProgressRef.current = quickPreviewProgress;
   }
+
+  const activeScene = project.scenes[activeSceneIndex] || project.scenes[0];
+  const [activeRouteId, setActiveRouteId] = useState<string>(
+    projectRoutes[0]?.id || 'route-1'
+  );
+
+  const duration = activeScene?.duration || 40;
+  const mapLabels = activeScene?.mapLabels ?? true;
+  const labelLang = activeScene?.labelLang ?? '';
+  const regions = activeScene?.regions ?? false;
+  const terrain = activeScene?.terrain ?? false;
+  const selectedExtraTheme = MORE_THEMES_LIST.find((t) => t.id === activeScene?.mapThemeId);
+
+  // Active camera keyframe block resolution
+  const playheadRatio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+  const sortedCameraBlocks = (activeScene.cameraBlocks || []).slice().sort((a, b) => a.tRatio - b.tRatio);
+  const activeCameraBlock = sortedCameraBlocks.filter((cb) => cb.tRatio <= playheadRatio).pop() || null;
 
   // Single consistent distance-normalized progress model derived from CatmullRom3DPath
   const previewPathEngine = useMemo(() => {
@@ -338,7 +416,74 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   }, [canonicalRoute?.calculatedGeometry, projectRoutes]);
 
   const totalPreviewDistanceKm = previewPathEngine.getTotalDistanceKm();
-  const remainingPreviewDistanceKm = previewPathEngine.getRemainingDistanceKm(quickPreviewProgress);
+  const projectFps = resolveProjectFps(project.fps);
+  const precomputedQuickPreviewTiming = useMemo(
+    () => precomputeQuickPreviewTiming(canonicalRoute, projectFps),
+    [canonicalRoute, projectFps]
+  );
+  const precomputedQuickPreviewTimingRef = useRef(precomputedQuickPreviewTiming);
+  precomputedQuickPreviewTimingRef.current = precomputedQuickPreviewTiming;
+
+  const precomputedProjectTimeline = useMemo(() => {
+    if (
+      !canonicalRoute ||
+      !Array.isArray(canonicalRoute.segments) ||
+      canonicalRoute.segments.length === 0
+    ) {
+      return null;
+    }
+    return precomputeProjectTimeline(canonicalRoute, project.scenes, projectFps);
+  }, [canonicalRoute, project.scenes, projectFps]);
+  const precomputedProjectTimelineRef = useRef(precomputedProjectTimeline);
+  precomputedProjectTimelineRef.current = precomputedProjectTimeline;
+
+  const resolveSceneRouteDistanceProgress = (
+    sceneIdx: number,
+    localTimeSec: number,
+    precomputedOverride = precomputedProjectTimelineRef.current,
+    scenesList = projectRef.current.scenes
+  ): number => {
+    const activeDur = scenesList[sceneIdx]?.duration || 0;
+    const linearFallback =
+      activeDur > 0 ? Math.max(0, Math.min(1, localTimeSec / activeDur)) : 0;
+    if (!precomputedOverride) {
+      return linearFallback;
+    }
+    const globalTimeSec = getGlobalTimeForScene(scenesList, sceneIdx, localTimeSec);
+    const state = lookupProjectTimelineState(precomputedOverride, globalTimeSec);
+    return state.ok ? state.routeDistanceProgress : linearFallback;
+  };
+
+  const resolveQuickPreviewRouteProgress = (
+    normalizedProgress: number,
+    precomputedOverride = precomputedProjectTimelineRef.current,
+    scenesList = projectRef.current.scenes
+  ): number => {
+    const clampedProgress = Math.max(0, Math.min(1, normalizedProgress));
+    if (precomputedOverride && scenesList && scenesList.length > 0) {
+      const sceneIdx = Math.min(activeSceneIndex, scenesList.length - 1);
+      const sceneDur = scenesList[sceneIdx]?.duration || duration;
+      return resolveSceneRouteDistanceProgress(
+        sceneIdx,
+        clampedProgress * sceneDur,
+        precomputedOverride,
+        scenesList
+      );
+    }
+    return lookupQuickPreviewDistanceProgress(
+      precomputedQuickPreviewTimingRef.current,
+      clampedProgress
+    );
+  };
+
+  const quickPreviewDistanceProgress = resolveQuickPreviewRouteProgress(
+    quickPreviewProgress,
+    precomputedProjectTimeline,
+    project.scenes
+  );
+  const remainingPreviewDistanceKm = previewPathEngine.getRemainingDistanceKm(
+    quickPreviewDistanceProgress
+  );
 
   const invalidateRouteAndStopPreview = () => {
     if (previewRafRef.current !== null) {
@@ -369,7 +514,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     }
     setQuickPreviewState('paused');
     mapViewerRef.current?.updatePlaybackFrame({
-      progress: previewProgressRef.current,
+      progress: resolveQuickPreviewRouteProgress(previewProgressRef.current),
       dtSec: 0,
       rafTime: performance.now(),
       isPlaying: false,
@@ -422,7 +567,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     setQuickPreviewProgress(clamped);
     setQuickPreviewState((prev) => (prev === 'idle' || prev === 'finished' ? 'paused' : prev));
     mapViewerRef.current?.updatePlaybackFrame({
-      progress: clamped,
+      progress: resolveQuickPreviewRouteProgress(clamped),
       dtSec: 0,
       rafTime: performance.now(),
       isPlaying: false,
@@ -431,7 +576,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     });
   };
 
-  // Quick Preview Animation Loop: constant geographic distance per second via approved hybrid duration model
+  // Quick Preview Animation Loop: driven by authoritative scene Length (duration) and project timeline
   useEffect(() => {
     if (quickPreviewState !== 'playing') {
       if (previewRafRef.current !== null) {
@@ -441,14 +586,14 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       return;
     }
 
-    const durationSec = computeQuickPreviewDurationSeconds(totalPreviewDistanceKm, quickPreviewSpeed);
+    const durationSec = duration;
 
-    if (durationSec <= 0) {
+    if (durationSec <= 0 || totalPreviewDistanceKm <= 0) {
       setQuickPreviewState('finished');
       setQuickPreviewProgress(1);
       previewProgressRef.current = 1;
       mapViewerRef.current?.updatePlaybackFrame({
-        progress: 1,
+        progress: resolveQuickPreviewRouteProgress(1),
         dtSec: 0,
         rafTime: performance.now(),
         isPlaying: false,
@@ -474,7 +619,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         setQuickPreviewState('finished');
         previewRafRef.current = null;
         mapViewerRef.current?.updatePlaybackFrame({
-          progress: 1,
+          progress: resolveQuickPreviewRouteProgress(1),
           dtSec: deltaSec,
           rafTime: now,
           isPlaying: false,
@@ -487,7 +632,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
         // High-frequency 60Hz update directly to MapViewer (camera, vehicle, SVG route)
         mapViewerRef.current?.updatePlaybackFrame({
-          progress: nextProgress,
+          progress: resolveQuickPreviewRouteProgress(nextProgress),
           dtSec: deltaSec,
           rafTime: now,
           isPlaying: false,
@@ -504,7 +649,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
     previewRafRef.current = requestAnimationFrame(tick);
     mapViewerRef.current?.updatePlaybackFrame({
-      progress: previewProgressRef.current,
+      progress: resolveQuickPreviewRouteProgress(previewProgressRef.current),
       dtSec: 0,
       rafTime: previewLastTimeRef.current,
       isPlaying: false,
@@ -517,7 +662,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         previewRafRef.current = null;
       }
     };
-  }, [quickPreviewState, quickPreviewSpeed, totalPreviewDistanceKm]);
+  }, [quickPreviewState, duration, totalPreviewDistanceKm, activeSceneIndex]);
 
   // Automatically exit preview mode if stepping away from 'route'
   useEffect(() => {
@@ -526,28 +671,18 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     }
   }, [currentStep, quickPreviewState]);
 
-  const activeScene = project.scenes[activeSceneIndex] || project.scenes[0];
-  const [activeRouteId, setActiveRouteId] = useState<string>(
-    projectRoutes[0]?.id || 'route-1'
+  const fullPreviewRouteProgress = resolveSceneRouteDistanceProgress(
+    activeSceneIndex,
+    currentTime,
+    precomputedProjectTimeline,
+    project.scenes
   );
-
-  const duration = activeScene?.duration || 15;
-  const mapLabels = activeScene?.mapLabels ?? true;
-  const labelLang = activeScene?.labelLang ?? '';
-  const regions = activeScene?.regions ?? false;
-  const terrain = activeScene?.terrain ?? false;
-  const selectedExtraTheme = MORE_THEMES_LIST.find((t) => t.id === activeScene?.mapThemeId);
-
-  // Active camera keyframe block resolution
-  const playheadRatio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
-  const sortedCameraBlocks = (activeScene.cameraBlocks || []).slice().sort((a, b) => a.tRatio - b.tRatio);
-  const activeCameraBlock = sortedCameraBlocks.filter((cb) => cb.tRatio <= playheadRatio).pop() || null;
 
   const handleSeekTimeline = (t: number) => {
     const clamped = Math.max(0, Math.min(duration, t));
     currentTimeRef.current = clamped;
     setCurrentTime(clamped);
-    const progress = duration > 0 ? clamped / duration : 0;
+    const progress = resolveSceneRouteDistanceProgress(activeSceneIndex, clamped);
     mapViewerRef.current?.updatePlaybackFrame({
       progress,
       currentTime: clamped,
@@ -567,7 +702,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     let frameId: number;
 
     const loop = (now: number) => {
-      const deltaSec = ((now - lastTime) / 1000) * playbackSpeed;
+      const deltaSec = (now - lastTime) / 1000;
       lastTime = now;
 
       const nextTime = currentTimeRef.current + deltaSec;
@@ -577,7 +712,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         setCurrentTime(duration);
         setIsPlaying(false);
         mapViewerRef.current?.updatePlaybackFrame({
-          progress: 1,
+          progress: resolveSceneRouteDistanceProgress(activeSceneIndex, duration),
           currentTime: duration,
           dtSec: deltaSec,
           rafTime: now,
@@ -588,7 +723,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       }
 
       currentTimeRef.current = nextTime;
-      const progress = duration > 0 ? nextTime / duration : 0;
+      const progress = resolveSceneRouteDistanceProgress(activeSceneIndex, nextTime);
 
       // Correction E: Schedule next frame's rAF callback FIRST (before updatePlaybackFrame triggers MapLibre's repaint rAF)
       // so the authoritative playback clock always runs as Callback #1 ahead of MapLibre's _render (Callback #2) in every frame.
@@ -613,7 +748,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
     frameId = requestAnimationFrame(loop);
     mapViewerRef.current?.updatePlaybackFrame({
-      progress: duration > 0 ? currentTimeRef.current / duration : 0,
+      progress: resolveSceneRouteDistanceProgress(
+        activeSceneIndex,
+        currentTimeRef.current
+      ),
       currentTime: currentTimeRef.current,
       dtSec: 0,
       rafTime: lastTime,
@@ -621,7 +759,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       isQuickPreview: false,
     });
     return () => cancelAnimationFrame(frameId);
-  }, [isPlaying, duration, playbackSpeed]);
+  }, [isPlaying, duration, activeSceneIndex]);
 
   const uiMode = project.uiMode || 'simple';
   const activeRoute = projectRoutes[0];
@@ -635,13 +773,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
   const steps: { id: StepId; label: string; num: number }[] = [
     { id: 'route', label: 'Route', num: 1 },
-    { id: 'camera', label: 'Camera', num: 2 },
-    { id: 'map', label: 'Map', num: 3 },
-    { id: 'line', label: 'Line', num: 4 },
-    { id: 'title', label: 'Title', num: 5 },
-    { id: 'signs', label: 'Photos', num: 6 },
-    { id: 'overlays', label: 'Info', num: 7 },
-    { id: 'preview', label: 'Video', num: 8 },
+    { id: 'map', label: 'Map', num: 2 },
+    { id: 'line', label: 'Line', num: 3 },
+    { id: 'title', label: 'Title', num: 4 },
+    { id: 'signs', label: 'Photos', num: 5 },
+    { id: 'overlays', label: 'Info', num: 6 },
+    { id: 'preview', label: 'Video', num: 7 },
   ];
 
   const updateActiveScene = (patch: Partial<typeof activeScene>) => {
@@ -653,41 +790,96 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   };
 
   const handleAddScene = () => {
-    pushUndoSnapshot();
+    const currentProject = projectRef.current;
+    const currentActiveScene =
+      currentProject.scenes[activeSceneIndex] || currentProject.scenes[0];
     const newScene: Scene = {
       id: `scene-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      name: `Scene ${project.scenes.length + 1}`,
-      duration: activeScene.duration || 15,
+      name: `Scene ${currentProject.scenes.length + 1}`,
+      duration: currentActiveScene.duration || 40,
       holdStartSec: 0,
       holdEndSec: 0,
-      mapThemeId: activeScene.mapThemeId || 'satellite-streets',
-      mapLabels: activeScene.mapLabels,
-      labelLang: activeScene.labelLang,
-      regions: activeScene.regions,
-      terrain: activeScene.terrain,
-      camera: activeScene.camera ? { ...activeScene.camera } : undefined,
+      mapThemeId: currentActiveScene.mapThemeId || 'satellite-streets',
+      mapLabels: currentActiveScene.mapLabels,
+      labelLang: currentActiveScene.labelLang,
+      regions: currentActiveScene.regions,
+      terrain: currentActiveScene.terrain,
+      camera: currentActiveScene.camera ? { ...currentActiveScene.camera } : undefined,
       signs: [],
       cameraBlocks: [],
-      overlays: { ...activeScene.overlays },
+      overlays: { ...currentActiveScene.overlays },
     };
+    const nextScenes = [...currentProject.scenes, newScene];
+    const rebased = rebaseRouteTimingForScenes({
+      route: currentProject.routes?.[0],
+      lastCalculatedRoute: lastCalculatedRouteRef.current ?? undefined,
+      scenes: nextScenes,
+      fps: resolveProjectFps(currentProject.fps),
+    });
+    if (!rebased.ok || !rebased.scenes) {
+      notify.error(
+        rebased.reason || 'Cannot add scene: unable to reconcile route timing.'
+      );
+      return;
+    }
+
+    if (!isInteractionActiveRef.current) {
+      pushUndoSnapshot();
+    }
+    if (rebased.lastCalculatedRoute) {
+      lastCalculatedRouteRef.current = rebased.lastCalculatedRoute;
+    }
+
     onUpdateProject((prev) => ({
       ...prev,
       updatedAt: Date.now(),
-      scenes: [...prev.scenes, newScene],
+      routes:
+        rebased.route && prev.routes && prev.routes.length > 0
+          ? [rebased.route, ...prev.routes.slice(1)]
+          : prev.routes,
+      scenes: rebased.scenes!,
     }));
-    setActiveSceneIndex(project.scenes.length);
+    setActiveSceneIndex(nextScenes.length - 1);
   };
 
   const handleDeleteScene = (indexToDelete: number) => {
-    if (project.scenes.length <= 1) {
+    const currentProject = projectRef.current;
+    if (currentProject.scenes.length <= 1) {
       notify.warning('A project must contain at least one scene.');
       return;
     }
-    pushUndoSnapshot();
+    const nextScenes = currentProject.scenes.filter(
+      (_, idx) => idx !== indexToDelete
+    );
+    const rebased = rebaseRouteTimingForScenes({
+      route: currentProject.routes?.[0],
+      lastCalculatedRoute: lastCalculatedRouteRef.current ?? undefined,
+      scenes: nextScenes,
+      fps: resolveProjectFps(currentProject.fps),
+    });
+    if (!rebased.ok || !rebased.scenes) {
+      notify.error(
+        rebased.reason ||
+          'Cannot delete scene: remaining scenes cannot satisfy the route timing contract.'
+      );
+      return;
+    }
+
+    if (!isInteractionActiveRef.current) {
+      pushUndoSnapshot();
+    }
+    if (rebased.lastCalculatedRoute) {
+      lastCalculatedRouteRef.current = rebased.lastCalculatedRoute;
+    }
+
     onUpdateProject((prev) => ({
       ...prev,
       updatedAt: Date.now(),
-      scenes: prev.scenes.filter((_, idx) => idx !== indexToDelete),
+      routes:
+        rebased.route && prev.routes && prev.routes.length > 0
+          ? [rebased.route, ...prev.routes.slice(1)]
+          : prev.routes,
+      scenes: rebased.scenes!,
     }));
     if (activeSceneIndex >= indexToDelete) {
       setActiveSceneIndex(Math.max(0, activeSceneIndex - 1));
@@ -767,17 +959,36 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     });
   };
 
-  const handleUpdateCanonicalRoute = (updatedCanonical: CanonicalRoute, isCalculationResult?: boolean) => {
+  const handleUpdateCanonicalRoute = (updatedCanonical: CanonicalRoute, isCalculationResult?: boolean): boolean => {
     if (isCalculationResult) {
+      let committedRoute = updatedCanonical;
+      let committedScenes = projectRef.current.scenes;
+
+      if (updatedCanonical.status === 'calculated') {
+        const timingResult = applyTotalDurationCalculatedRouteTiming({
+          nextRoute: updatedCanonical,
+          scenes: projectRef.current.scenes,
+          fps: resolveProjectFps(projectRef.current.fps),
+        });
+        if (!timingResult.ok) {
+          notify.error(timingResult.reason);
+          return false;
+        }
+        committedRoute = timingResult.route;
+        committedScenes = timingResult.scenes;
+        lastCalculatedRouteRef.current = committedRoute;
+      }
+
       onUpdateProject((prev) => {
-        const newGeom = updatedCanonical.calculatedGeometry || [];
+        const newGeom = committedRoute.calculatedGeometry || [];
         let newEngine: CatmullRom3DPath | null = null;
         if (newGeom.length >= 2) {
           newEngine = new CatmullRom3DPath(newGeom);
         }
-        const newTotalKm = newEngine?.getTotalDistanceKm() || updatedCanonical.stats?.distanceKm || 0;
+        const newTotalKm = newEngine?.getTotalDistanceKm() || committedRoute.stats?.distanceKm || 0;
 
-        const updatedScenes = prev.scenes.map((scene) => {
+        const baseScenes = updatedCanonical.status === 'calculated' ? committedScenes : prev.scenes;
+        const updatedScenes = baseScenes.map((scene) => {
           if (!scene.signs || scene.signs.length === 0) return scene;
           const updatedSigns = scene.signs.map((sign) => {
             if (sign.style === 'photo' && sign.routeDistanceKm !== undefined && newTotalKm > 0) {
@@ -811,10 +1022,11 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         return {
           ...prev,
           updatedAt: Date.now(),
-          routes: [updatedCanonical],
+          routes: [committedRoute],
           scenes: updatedScenes,
         };
       });
+      return true;
     } else {
       invalidateRouteAndStopPreview();
       pushUndoSnapshot();
@@ -834,7 +1046,66 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           routes: [staleCanonical],
         };
       });
+      return true;
     }
+  };
+
+  const handleUpdateSegmentSpeed = (
+    fromStopId: string,
+    toStopId: string,
+    speedMultiplier: number
+  ): boolean => {
+    const latestProject = projectRef.current;
+    const currentCanonical = latestProject.routes?.[0];
+    if (!currentCanonical) return false;
+
+    const previewResult = applySegmentSpeedUpdate({
+      route: currentCanonical,
+      scenes: latestProject.scenes,
+      fromStopId,
+      toStopId,
+      speedMultiplier,
+      fps: resolveProjectFps(latestProject.fps),
+    });
+
+    if (!previewResult.ok) {
+      notify.error(previewResult.reason);
+      return false;
+    }
+
+    const updatedAt = Date.now();
+    projectRef.current = {
+      ...latestProject,
+      updatedAt,
+      routes: [previewResult.route],
+      scenes: previewResult.scenes,
+    };
+    if (previewResult.route.status === 'calculated') {
+      lastCalculatedRouteRef.current = previewResult.route;
+    }
+
+    onUpdateProject((prev) => {
+      const prevCanonical = prev.routes?.[0];
+      if (!prevCanonical) return prev;
+      const atomicResult = applySegmentSpeedUpdate({
+        route: prevCanonical,
+        scenes: prev.scenes,
+        fromStopId,
+        toStopId,
+        speedMultiplier,
+        fps: resolveProjectFps(prev.fps),
+      });
+      if (!atomicResult.ok) {
+        return prev;
+      }
+      return {
+        ...prev,
+        updatedAt,
+        routes: [atomicResult.route],
+        scenes: atomicResult.scenes,
+      };
+    });
+    return true;
   };
 
   const handleUpdateRoute = (updated: Route, skipUndo?: boolean) => {
@@ -853,6 +1124,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         hideLine: updated.hideLine,
         symbolScale: updated.symbolScale,
         startOffsetSec: updated.startOffsetSec,
+        basePaceSecPerKm: canonical?.basePaceSecPerKm,
         status: skipUndo ? (canonical?.status || 'idle') : 'stale',
         stops: canonical?.stops ? [...canonical.stops] : [],
         segments: canonical?.segments ? [...canonical.segments] : [],
@@ -895,32 +1167,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   };
 
   // Camera keyframe block handlers (Oct 20 changelog & 3D pipeline)
-  const handleAddCameraBlock = (kind: 'follow' | 'still' | 'orbit' | 'tripod') => {
-    pushUndoSnapshot();
-    const pts = projectRoutes[0]?.points || [];
-    const tRatio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
-    const idx = Math.min(pts.length - 1, Math.max(0, Math.floor(pts.length * tRatio)));
-    const targetPt = pts[idx] || (pts.length > 0 ? pts[0] : { lng: 15, lat: 50 });
-    const newBlock: CameraBlock = {
-      id: `cam-${Date.now()}`,
-      tRatio,
-      kind,
-      center: [targetPt.lng, targetPt.lat] as [number, number],
-      zoom: followZoom,
-      pitch: tilt,
-      bearing: rotateOffset,
-      followOrient,
-      rotateOffset,
-      distanceKm,
-      heightKm,
-      orbitDirection,
-      easing: 'smooth' as const,
-    };
-    updateActiveScene({
-      cameraBlocks: [...(activeScene.cameraBlocks || []), newBlock],
-    });
-  };
-
   const handleUpdateActiveCameraBlock = (updates: Partial<CameraBlock>) => {
     if (!activeCameraBlock) return;
     onUpdateProject((prev) => ({
@@ -936,13 +1182,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     }));
   };
 
-  const handleDeleteCameraBlock = (id: string) => {
-    pushUndoSnapshot();
-    updateActiveScene({
-      cameraBlocks: (activeScene.cameraBlocks || []).filter((cb) => cb.id !== id),
-    });
-  };
-
   const keydownContextRef = useRef({
     currentStep,
     quickPreviewState,
@@ -953,7 +1192,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     resumeQuickPreview,
     restartQuickPreview,
     startQuickPreview,
-    handleAddCameraBlock,
     handleUndo,
     handleRedo,
   });
@@ -967,7 +1205,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     resumeQuickPreview,
     restartQuickPreview,
     startQuickPreview,
-    handleAddCameraBlock,
     handleUndo,
     handleRedo,
   };
@@ -976,15 +1213,16 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (!shouldHandleGlobalShortcut(e, target)) return;
       const ctx = keydownContextRef.current;
 
       if (e.key === '1') setCurrentStep('route');
       else if (e.key === '2') setCurrentStep('map');
-      else if (e.key === '3') setCurrentStep('signs');
-      else if (e.key === '4') setCurrentStep('overlays');
-      else if (e.key === '5') setCurrentStep('camera');
-      else if (e.key === '6') setCurrentStep('preview');
+      else if (e.key === '3') setCurrentStep('line');
+      else if (e.key === '4') setCurrentStep('title');
+      else if (e.key === '5') setCurrentStep('signs');
+      else if (e.key === '6') setCurrentStep('overlays');
+      else if (e.key === '7') setCurrentStep('preview');
       else if (e.key === ' ') {
         e.preventDefault();
         if (ctx.currentStep === 'route') {
@@ -1000,9 +1238,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             setIsPlaying((p) => !p);
           }
         }
-      } else if (e.key === 'n' || e.key === 'N') {
-        e.preventDefault();
-        ctx.handleAddCameraBlock(ctx.cameraMode);
       } else if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
         e.preventDefault();
         setHelpOpen((h) => {
@@ -1096,20 +1331,56 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   };
 
   const handleSetDuration = (newDuration: number, preset?: DurationPreset) => {
-    pushUndoSnapshot();
+    const currentProject = projectRef.current;
+    const rebased = rebaseRouteTimingForSceneDuration({
+      route: currentProject.routes?.[0],
+      lastCalculatedRoute: lastCalculatedRouteRef.current ?? undefined,
+      scenes: currentProject.scenes,
+      targetSceneIndex: activeSceneIndex,
+      newDuration,
+      fps: resolveProjectFps(currentProject.fps),
+    });
+
+    if (!rebased.ok || !rebased.scenes) {
+      notify.error(
+        rebased.reason ||
+          'Cannot change duration: unable to reconcile route timing.'
+      );
+      return;
+    }
+
+    if (!isInteractionActiveRef.current) {
+      pushUndoSnapshot();
+    }
+    if (rebased.lastCalculatedRoute) {
+      lastCalculatedRouteRef.current = rebased.lastCalculatedRoute;
+    }
+
+    const nextPreset: DurationPreset =
+      preset ||
+      (newDuration === 20
+        ? 20
+        : newDuration === 40
+        ? 40
+        : newDuration === 60
+        ? 60
+        : 'custom');
+
+    if (currentTimeRef.current > newDuration) {
+      currentTimeRef.current = newDuration;
+      setCurrentTime(newDuration);
+    }
+
     onUpdateProject((prev) => ({
       ...prev,
       duration: newDuration,
-      durationPreset: preset || (newDuration === 20 ? 20 : newDuration === 40 ? 40 : newDuration === 60 ? 60 : 'custom'),
+      durationPreset: nextPreset,
       updatedAt: Date.now(),
-      scenes: prev.scenes.map((s, idx) =>
-        idx === activeSceneIndex
-          ? {
-              ...s,
-              duration: newDuration,
-            }
-          : s
-      ),
+      routes:
+        rebased.route && prev.routes && prev.routes.length > 0
+          ? [rebased.route, ...prev.routes.slice(1)]
+          : prev.routes,
+      scenes: rebased.scenes!,
     }));
   };
 
@@ -1133,7 +1404,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     let nextRotateOffset = rotateOffset;
     if (!cam.changeType || cam.changeType === 'rotate') {
       if (followOrient === 'heading') {
-        const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+        const progress = resolveSceneRouteDistanceProgress(activeSceneIndex, currentTime);
         const pts = projectRoutes[0]?.points || [];
         const snakeSample = pts.length > 0 ? getSmoothSnakePath(pts, progress) : null;
         const vehicleHeading = snakeSample ? snakeSample.headingDeg : 0;
@@ -1169,7 +1440,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     const multiScene = renderAllScenes && project.scenes.length > 1;
     const initialSceneIdx = multiScene ? 0 : activeSceneIndex;
     const totalDurationSec = multiScene
-      ? project.scenes.reduce((acc, s) => acc + (s.duration || 15), 0)
+      ? project.scenes.reduce((acc, s) => acc + (s.duration || 40), 0)
       : duration;
 
     exportSessionIdRef.current += 1;
@@ -1195,6 +1466,13 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
     const scenesSnapshot = project.scenes;
     const cfg = exportConfig;
+    const exportRouteSnapshot = projectRef.current.routes?.[0];
+    const exportPrecomputedTimeline =
+      exportRouteSnapshot &&
+      Array.isArray(exportRouteSnapshot.segments) &&
+      exportRouteSnapshot.segments.length > 0
+        ? precomputeProjectTimeline(exportRouteSnapshot, scenesSnapshot, cfg.fps)
+        : null;
 
     try {
       exportRecorderRef.current = startCanvasRecording(exportStageRef.current, project.name, {
@@ -1219,8 +1497,14 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             setExportSceneTime(resolved.localTime);
           }
 
+          const exportRouteProgress = resolveSceneRouteDistanceProgress(
+            resolved.sceneIndex,
+            resolved.localTime,
+            exportPrecomputedTimeline,
+            scenesSnapshot
+          );
           exportMapViewerRef.current?.updatePlaybackFrame({
-            progress: resolved.localProgress,
+            progress: exportRouteProgress,
             currentTime: resolved.localTime,
             dtSec,
             rafTime,
@@ -1308,30 +1592,38 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           onFitRoute={(r) => setFitRouteRequested({ ...r })}
           onUpdateRoute={handleUpdateRoute}
           onUpdateCanonicalRoute={handleUpdateCanonicalRoute}
+          onUpdateSegmentSpeed={handleUpdateSegmentSpeed}
+          onStartInteraction={beginTrackingInteraction}
+          onMoveInteraction={notifyInteractionMoved}
+          onEndInteraction={endTrackingInteraction}
+          onCancelInteraction={cancelTrackingInteraction}
           onDeleteRoute={handleDeleteRoute}
           onImportGPX={(file, opts) => onImportGPX(file, opts, activeSceneIndex)}
           onPreviewDestination={(dest) => setDestinationPreview(dest)}
-          onNext={() => setCurrentStep('camera')}
+          onNext={() => setCurrentStep('map')}
           quickPreviewState={quickPreviewState}
           quickPreviewProgress={quickPreviewProgress}
-          quickPreviewSpeed={quickPreviewSpeed}
           onStartQuickPreview={startQuickPreview}
           onPauseQuickPreview={pauseQuickPreview}
           onResumeQuickPreview={resumeQuickPreview}
           onRestartQuickPreview={restartQuickPreview}
           onStopQuickPreview={stopQuickPreview}
-          onSetQuickPreviewSpeed={setQuickPreviewSpeed}
           onSeekQuickPreview={handleSeekQuickPreview}
           remainingDistanceKm={remainingPreviewDistanceKm}
+          durationPreset={durationPreset}
+          duration={duration}
+          onSetDuration={handleSetDuration}
+          cameraPreset={cameraPreset}
+          onSetCameraPreset={handleSetCameraPreset}
         />
       )}
 
-      {/* Step 3: Map ("What should the map look like?") */}
+      {/* Step 2: Map ("What should the map look like?") */}
       {currentStep === 'map' && (
           <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-5 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100">
             <div>
               <span className="text-[11px] font-bold tracking-wider text-teal-400 uppercase">
-                STEP 3 · MAP
+                STEP 2 · MAP
               </span>
               <h2 className="text-2xl font-extrabold text-slate-100 mt-1 mb-1 tracking-tight">
                 What should the map look like?
@@ -1486,12 +1778,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           </aside>
         )}
 
-        {/* Step 4: Line ("How should our journey look?") */}
+        {/* Step 3: Line ("How should our journey look?") */}
         {currentStep === 'line' && activeRoute && (
           <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-5 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100">
             <div>
               <span className="text-[11px] font-bold tracking-wider text-teal-400 uppercase">
-                STEP 4 · LINE
+                STEP 3 · LINE
               </span>
               <h2 className="text-2xl font-extrabold text-slate-100 mt-1 mb-1 tracking-tight">
                 How should our journey look?
@@ -1682,67 +1974,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           />
         )}
 
-        {/* Step 2: Camera ("How does the camera fly?") */}
-        {currentStep === 'camera' && (
-          <CameraEditorPanel
-            cameraPreset={cameraPreset}
-            onSetCameraPreset={handleSetCameraPreset}
-            aspectRatio={aspectRatio}
-            onSetAspectRatio={handleSetAspectRatio}
-            durationPreset={durationPreset}
-            duration={duration}
-            onSetDuration={handleSetDuration}
-            cameraMode={cameraMode}
-            onSetCameraMode={(mode) => {
-              setCameraMode(mode);
-              handleUpdateActiveCameraBlock({ kind: mode });
-            }}
-            followOrient={followOrient}
-            onSetFollowOrient={(orient) => {
-              setFollowOrient(orient);
-              handleUpdateActiveCameraBlock({ followOrient: orient });
-            }}
-            rotateOffset={rotateOffset}
-            onSetRotateOffset={(deg) => {
-              setRotateOffset(deg);
-              handleUpdateActiveCameraBlock({ rotateOffset: deg, bearing: deg });
-            }}
-            followZoom={followZoom}
-            onSetFollowZoom={(z) => {
-              setFollowZoom(z);
-              handleUpdateActiveCameraBlock({ zoom: z });
-            }}
-            tilt={tilt}
-            onSetTilt={(t) => {
-              setTilt(t);
-              handleUpdateActiveCameraBlock({ pitch: t });
-            }}
-            distanceKm={distanceKm}
-            onSetDistanceKm={(d) => {
-              setDistanceKm(d);
-              handleUpdateActiveCameraBlock({ distanceKm: d });
-            }}
-            heightKm={heightKm}
-            onSetHeightKm={(h) => {
-              setHeightKm(h);
-              handleUpdateActiveCameraBlock({ heightKm: h });
-            }}
-            orbitDirection={orbitDirection}
-            onSetOrbitDirection={(dir) => {
-              setOrbitDirection(dir);
-              handleUpdateActiveCameraBlock({ orbitDirection: dir });
-            }}
-            currentTime={currentTime}
-            activeCameraBlock={activeCameraBlock}
-            onNext={() => setCurrentStep('map')}
-          />
-        )}
-        {/* Step 8: Video ("Create my video!") */}
+        {/* Step 7: Video ("Create my video!") */}
         {currentStep === 'preview' && (
               <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-5 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100">
                 <div>
                   <span className="text-[11px] font-bold tracking-wider text-teal-400 uppercase">
-                    STEP 8 · VIDEO
+                    STEP 7 · VIDEO
                   </span>
                   <h2 className="text-2xl font-extrabold text-slate-100 mt-1 mb-1 tracking-tight">
                     Create my video!
@@ -1750,6 +1987,86 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                   <p className="text-xs text-slate-400 leading-relaxed">
                     Your journey is ready! Press the button below to record and download your travel video.
                   </p>
+                </div>
+
+                {/* Video Format Selector */}
+                <div className="space-y-3" data-testid="video-format-section">
+                  <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
+                    FORMAT ?
+                  </span>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {/* 16:9 Landscape */}
+                    <button
+                      type="button"
+                      data-testid="format-option-16-9"
+                      onClick={() => handleSetAspectRatio('16:9')}
+                      className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
+                        aspectRatio === '16:9'
+                          ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
+                          : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
+                      }`}
+                    >
+                      <div className="w-10 h-6 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400">
+                        <span className="text-[8px] font-mono">16:9</span>
+                      </div>
+                      <strong
+                        className={`text-xs font-bold leading-tight ${
+                          aspectRatio === '16:9' ? 'text-teal-400' : 'text-slate-200'
+                        }`}
+                      >
+                        Landscape
+                      </strong>
+                      <span className="text-[10px] font-mono text-slate-400 mt-0.5">1920 × 1080</span>
+                    </button>
+
+                    {/* 9:16 Vertical */}
+                    <button
+                      type="button"
+                      data-testid="format-option-9-16"
+                      onClick={() => handleSetAspectRatio('9:16')}
+                      className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
+                        aspectRatio === '9:16'
+                          ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
+                          : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
+                      }`}
+                    >
+                      <div className="w-6 h-8 border-2 border-current rounded-sm mb-1.5 flex items-center justify-center text-slate-400">
+                        <span className="text-[8px] font-mono">9:16</span>
+                      </div>
+                      <strong
+                        className={`text-xs font-bold leading-tight ${
+                          aspectRatio === '9:16' ? 'text-teal-400' : 'text-slate-200'
+                        }`}
+                      >
+                        Vertical
+                      </strong>
+                      <span className="text-[10px] font-mono text-slate-400 mt-0.5">Reels / Shorts</span>
+                    </button>
+
+                    {/* 1:1 Square */}
+                    <button
+                      type="button"
+                      data-testid="format-option-1-1"
+                      onClick={() => handleSetAspectRatio('1:1')}
+                      className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
+                        aspectRatio === '1:1'
+                          ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
+                          : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
+                      }`}
+                    >
+                      <div className="w-7 h-7 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400">
+                        <span className="text-[8px] font-mono">1:1</span>
+                      </div>
+                      <strong
+                        className={`text-xs font-bold leading-tight ${
+                          aspectRatio === '1:1' ? 'text-teal-400' : 'text-slate-200'
+                        }`}
+                      >
+                        Square
+                      </strong>
+                      <span className="text-[10px] font-mono text-slate-400 mt-0.5">1080 × 1080</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Simple Summary Card */}
@@ -2279,16 +2596,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                 <span className="text-[10px] font-mono text-slate-400 shrink-0">
                   {currentTime.toFixed(1)}s/{duration}s
                 </span>
-                {currentStep === 'camera' && (
-                  <button
-                    type="button"
-                    onClick={() => handleAddCameraBlock(cameraMode)}
-                    className="px-2 py-1 rounded bg-teal-500 text-slate-950 font-bold text-[10px] shrink-0"
-                    title="Add camera keyframe at playhead"
-                  >
-                    +Cam
-                  </button>
-                )}
               </div>
 
               <MobileSheetHeader
@@ -2338,6 +2645,11 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             currentStep={currentStep}
             currentTime={currentTime}
             duration={duration}
+            routeProgress={
+              quickPreviewState !== 'idle'
+                ? quickPreviewDistanceProgress
+                : fullPreviewRouteProgress
+            }
             overlays={activeScene.overlays}
             cameraMode={cameraMode}
             cameraPreset={cameraPreset}
@@ -2415,6 +2727,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               currentStep="preview"
               currentTime={exportSceneTime}
               duration={expScene.duration || 15}
+              routeProgress={resolveSceneRouteDistanceProgress(
+                exportSceneIndex,
+                exportSceneTime,
+                precomputedProjectTimeline,
+                project.scenes
+              )}
               overlays={expScene.overlays}
               cameraMode={cameraMode}
               cameraPreset={cameraPreset}
@@ -2572,7 +2890,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                 <div className="flex justify-between text-[11px] text-[var(--muted)] font-mono">
                   <span>
                     {totalPreviewDistanceKm > 0
-                      ? `${(quickPreviewProgress * totalPreviewDistanceKm).toFixed(1)} km (${Math.round(quickPreviewProgress * 100)}%)`
+                      ? `${(quickPreviewDistanceProgress * totalPreviewDistanceKm).toFixed(1)} km (${Math.round(quickPreviewProgress * 100)}%)`
                       : '0.0 km (0%)'}
                   </span>
                   <span>
@@ -2616,145 +2934,32 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                 </div>
               </>
             )}
-
-            {/* Camera keyframe blocks lane (matching snapshots & native classes) */}
-            {(currentStep === 'camera' || (activeScene.cameraBlocks && activeScene.cameraBlocks.length > 0)) && (
-              <div className="relative w-full h-6 bg-[var(--panel-2)]/60 rounded border border-[var(--border)] overflow-hidden flex items-center mt-0.5">
-                {sortedCameraBlocks.map((cb, idx) => {
-                  const nextCb = sortedCameraBlocks[idx + 1];
-                  const startPct = cb.tRatio * 100;
-                  const endPct = nextCb ? nextCb.tRatio * 100 : 100;
-                  const widthPct = Math.max(1, endPct - startPct);
-                  const isCurrent = activeCameraBlock?.id === cb.id;
-
-                  return (
-                    <div
-                      key={cb.id}
-                      className={`bar cam-block ${cb.kind} ${isCurrent ? 'current' : ''}`}
-                      style={{
-                        position: 'absolute',
-                        left: `${startPct}%`,
-                        width: `${widthPct}%`,
-                        height: '100%',
-                        cursor: 'pointer',
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSeekTimeline(cb.tRatio * duration);
-                        setCameraMode(cb.kind);
-                        if (cb.pitch !== undefined) setTilt(cb.pitch);
-                        if (cb.zoom !== undefined) setFollowZoom(cb.zoom);
-                        if (cb.rotateOffset !== undefined) setRotateOffset(cb.rotateOffset);
-                        if (cb.followOrient !== undefined) setFollowOrient(cb.followOrient);
-                        if (cb.distanceKm !== undefined) setDistanceKm(cb.distanceKm);
-                        if (cb.heightKm !== undefined) setHeightKm(cb.heightKm);
-                        if (cb.orbitDirection !== undefined) setOrbitDirection(cb.orbitDirection);
-                      }}
-                      title={`Camera ${cb.kind} from ${formatTimeSec(cb.tRatio * duration)}`}
-                    >
-                      <span className="cam-title text-[11px] font-semibold capitalize pl-1.5">
-                        {cb.kind}
-                      </span>
-                      <span className="cam-sub text-[10px] opacity-75 font-mono ml-1">
-                        from {formatTimeSec(cb.tRatio * duration)}
-                      </span>
-                      <button
-                        type="button"
-                        className="cam-delete"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteCameraBlock(cb.id);
-                        }}
-                        title="Delete this camera block (×)"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  );
-                })}
-
-                {/* Camera '+' add button on playhead */}
-                {currentStep === 'camera' && (
-                  <button
-                    type="button"
-                    className="cam-add"
-                    style={{ left: `${(currentTime / duration) * 100}%` }}
-                    onClick={() => handleAddCameraBlock(cameraMode)}
-                    title="Add camera block at playhead (+ or press N)"
-                  >
-                    +
-                  </button>
-                )}
-              </div>
-            )}
           </div>
 
-          {currentStep === 'route' ? (
-            <div className="flex items-center space-x-2 shrink-0">
-              <button
-                type="button"
-                onClick={restartQuickPreview}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
-                title="Restart Route Preview"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-              <div
-                className="flex items-center space-x-1 bg-slate-800/80 p-0.5 rounded-lg border border-slate-700/60"
-                role="radiogroup"
-                aria-label="Route Preview Speed"
-              >
-                {(['slow', 'normal', 'fast'] as const).map((spd) => {
-                  const isSelected = quickPreviewSpeed === spd;
-                  return (
-                    <button
-                      key={spd}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      onClick={() => setQuickPreviewSpeed(spd)}
-                      className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-teal-500 text-slate-950 shadow-sm'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {spd === 'slow' ? 'Slow' : spd === 'normal' ? 'Normal' : 'Fast'}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center space-x-2 shrink-0">
-              <select
-                value={duration}
-                onChange={(e) => updateActiveScene({ duration: Number(e.target.value) })}
-                className="text-xs font-semibold text-[var(--text)] px-2 py-1 bg-[var(--panel-2)] rounded-md border border-[var(--border)] min-h-[32px]"
-                title="Scene animation duration"
-              >
-                <option value={5}>5s</option>
-                <option value={10}>10s</option>
-                <option value={15}>15s</option>
-                <option value={20}>20s</option>
-                <option value={30}>30s</option>
-                <option value={45}>45s</option>
-                <option value={60}>60s</option>
-                <option value={120}>120s</option>
-              </select>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setPlaybackSpeed((s) => (s === 1 ? 2 : s === 2 ? 0.5 : 1))
+          <div className="flex items-center space-x-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (currentStep === 'route') {
+                  restartQuickPreview();
+                } else {
+                  handleSeekTimeline(0);
+                  setIsPlaying(true);
                 }
-                className="speed-dial text-xs font-semibold text-[var(--muted)] hover:text-[var(--text)] px-3 py-1 bg-[var(--panel-2)] rounded-md border border-[var(--border)] transition-colors min-h-[32px]"
-                title="Click to cycle preview speed (0.5x / 1.0x / 2.0x)"
-              >
-                {playbackSpeed.toFixed(1)}x Speed
-              </button>
-            </div>
-          )}
+              }}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
+              title={currentStep === 'route' ? 'Restart Route Preview' : 'Restart Video Preview'}
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+            <span
+              data-testid="timeline-duration-badge"
+              className="text-xs font-mono font-semibold text-slate-300 px-2.5 py-1 bg-[var(--panel-2)] rounded-md border border-[var(--border)] min-h-[32px] flex items-center"
+              title="Selected animation length (configured in Route tab)"
+            >
+              {formatDurationDisplay(duration)}s
+            </span>
+          </div>
         </footer>
       )}
 

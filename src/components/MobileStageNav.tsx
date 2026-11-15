@@ -111,7 +111,9 @@ export const MobileSheetHeader: React.FC<MobileSheetHeaderProps> = ({
       {/* Sub-step Segmented Switcher for Grouped Stages (Stage 2: Style, Stage 3: Personalize) */}
       {activeStage.steps.length > 1 && sheetSnap !== 'map' && (
         <div
-          className="grid grid-cols-3 gap-1.5 mt-2.5 bg-[#1e293b] p-1 rounded-xl border border-slate-700/80"
+          className={`grid ${
+            activeStage.steps.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+          } gap-1.5 mt-2.5 bg-[#1e293b] p-1 rounded-xl border border-slate-700/80`}
           role="tablist"
           aria-label={`${activeStage.shortLabel} sub-steps`}
         >

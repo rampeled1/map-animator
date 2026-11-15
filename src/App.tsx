@@ -6,6 +6,7 @@ import { parseRouteFile } from './utils/gpxParser';
 import { projectStorage, createNewProject } from './utils/indexedDbStorage';
 import { ToastBanner } from './components/ToastBanner';
 import { notify } from './utils/notificationStore';
+import { applyImportedRouteTiming } from './utils/routeTiming';
 
 export const App: React.FC = () => {
   const [projects, setProjects] = useState<MapProject[]>([]);
@@ -71,7 +72,7 @@ export const App: React.FC = () => {
     options?: { importWaypoints: boolean; createDayEndSigns: boolean },
     sceneIndex = 0
   ) => {
-    if (!activeProjectId) return;
+    if (!activeProjectId || !activeProject) return;
     try {
       const { tracks, signs } = await parseRouteFile(file, options);
 
@@ -80,10 +81,18 @@ export const App: React.FC = () => {
         return;
       }
 
-      handleUpdateProject((prev) => {
-        const canonical = prev.routes?.[0];
-        const combinedGeometry = tracks.flatMap((t) => t.points);
-        const combinedStops = combinedGeometry.length >= 2 ? [
+      const combinedGeometry = tracks.flatMap((t) => t.points);
+      if (tracks.length > 0 && combinedGeometry.length < 2) {
+        notify.error('Imported track must contain at least 2 valid route points.');
+        return;
+      }
+
+      const canonical = activeProject.routes?.[0];
+      let nextRouteToCommit = canonical;
+      let nextScenesBase = activeProject.scenes;
+
+      if (tracks.length > 0) {
+        const combinedStops = [
           {
             id: `stop-${Date.now()}-start`,
             placeName: 'Start',
@@ -99,40 +108,60 @@ export const App: React.FC = () => {
             showLabel: true,
             lng: combinedGeometry[combinedGeometry.length - 1].lng,
             lat: combinedGeometry[combinedGeometry.length - 1].lat,
-          }
-        ] : [];
+          },
+        ];
 
-        const updatedRoute = {
+        const candidateRoute = {
           ...canonical,
           id: canonical?.id || `route-${Date.now()}`,
           name: tracks[0]?.name || canonical?.name || 'Main Journey',
           status: 'calculated' as const,
+          basePaceSecPerKm: undefined,
           stops: combinedStops,
-          segments: combinedStops.length === 2 ? [
+          segments: [
             {
               id: `seg-${Date.now()}`,
               fromStopId: combinedStops[0].id,
               toStopId: combinedStops[1].id,
               transportType: 'car' as const,
+              routingProfile: 'driving' as const,
               shapingPoints: [],
               use3dSymbol: true,
               status: 'calculated' as const,
+              speedMultiplier: 1.0,
               geometry: combinedGeometry,
-            }
-          ] : [],
+            },
+          ],
           calculatedGeometry: combinedGeometry,
           stats: tracks[0]?.stats || canonical?.stats,
         };
 
-        const targetIdx = Math.min(Math.max(0, sceneIndex), prev.scenes.length - 1);
-        const activeScene = prev.scenes[targetIdx];
-        const mergedSigns = [...activeScene.signs, ...signs];
+        const timingResult = applyImportedRouteTiming({
+          prevRoute: canonical,
+          nextRoute: candidateRoute as any,
+          scenes: activeProject.scenes,
+          fps: activeProject.fps,
+        });
+
+        if (!timingResult.ok) {
+          notify.error(timingResult.reason);
+          return;
+        }
+
+        nextRouteToCommit = timingResult.route;
+        nextScenesBase = timingResult.scenes;
+      }
+
+      handleUpdateProject((prev) => {
+        const targetIdx = Math.min(Math.max(0, sceneIndex), nextScenesBase.length - 1);
+        const targetScene = nextScenesBase[targetIdx];
+        const mergedSigns = [...targetScene.signs, ...signs];
 
         return {
           ...prev,
           updatedAt: Date.now(),
-          routes: [updatedRoute as any],
-          scenes: prev.scenes.map((scene, idx) =>
+          routes: nextRouteToCommit ? [nextRouteToCommit as any] : prev.routes,
+          scenes: nextScenesBase.map((scene, idx) =>
             idx === targetIdx ? { ...scene, signs: mergedSigns } : scene
           ),
         };

@@ -36,7 +36,6 @@ export const MOBILE_STAGES: MobileStageDefinition[] = [
     shortLabel: 'Style',
     fullTitle: 'Stage 2 · Choose Style',
     steps: [
-      { id: 'camera', label: 'Camera' },
       { id: 'map', label: 'Map' },
       { id: 'line', label: 'Line' },
     ],
@@ -85,7 +84,7 @@ export function getDefaultStepForStage(stage: MobileStageId): StepId {
     case 'journey':
       return 'route';
     case 'style':
-      return 'camera';
+      return 'map';
     case 'personalize':
       return 'title';
     case 'video':

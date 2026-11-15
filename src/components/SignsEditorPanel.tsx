@@ -181,7 +181,7 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
     <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-4 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100">
       <div>
         <span className="text-[11px] font-bold tracking-wider text-teal-400 uppercase">
-          STEP 6 · PHOTOS
+          STEP 5 · PHOTOS
         </span>
         <h2 className="text-2xl font-extrabold text-slate-100 mt-1 mb-1 tracking-tight">
           Which photos should we show?

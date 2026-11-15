@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { Route, TransportType, CanonicalTransportType } from '../types';
+import { STANDARD_CANONICAL_TRANSPORTS, isLegacyTransport } from '../constants/canonicalTransports';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { Clock, CornerUpRight, Trash2, Navigation, X } from 'lucide-react';
 
@@ -12,14 +13,11 @@ interface WaypointOptionsModalProps {
 
 const QUICK_PAUSES = [0, 1, 2, 5, 10];
 
-const LEG_TRANSPORTS: { id: CanonicalTransportType; label: string }[] = [
-  { id: 'car', label: 'Car (Follow Roads)' },
-  { id: 'walking', label: 'Walking (Follow Paths)' },
-  { id: 'bike', label: 'Bike (Follow Roads)' },
-  { id: 'train', label: 'Train (Free Mode / Rail)' },
-  { id: 'boat', label: 'Boat (Free Mode / Sea)' },
-  { id: 'plane', label: 'Plane (Free Mode / Flight Arc)' },
-];
+const LEG_TRANSPORTS: { id: CanonicalTransportType; label: string }[] =
+  STANDARD_CANONICAL_TRANSPORTS.map((t) => ({
+    id: t.id,
+    label: `${t.label} (${t.routingDescription})`,
+  }));
 
 export const WaypointOptionsModal: React.FC<WaypointOptionsModalProps> = ({
   route,
@@ -176,6 +174,18 @@ export const WaypointOptionsModal: React.FC<WaypointOptionsModalProps> = ({
             <Navigation className="w-3.5 h-3.5" />
             <span>Change Transport From Here</span>
           </label>
+          {isLegacyTransport(route.legs?.find((l) => l.fromPointIndex === pointIndex)?.transportType) && (
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+              <span>Legacy: Bike (read-only)</span>
+              <button
+                type="button"
+                onClick={() => setSelectedLegTransport('car')}
+                className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold"
+              >
+                Convert to Car
+              </button>
+            </div>
+          )}
           <select
             id="leg-transport-select"
             value={selectedLegTransport}
