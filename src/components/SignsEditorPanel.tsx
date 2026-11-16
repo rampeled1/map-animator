@@ -2,6 +2,11 @@ import React, { useRef, useState } from 'react';
 import { MapSign } from '../types';
 import { extractExifGps } from '../utils/exifReader';
 import { CatmullRom3DPath } from '../utils/catmullRom3DPath';
+import {
+  MAX_PHOTOS_PER_SCENE,
+  getPhotoCount,
+  getPhotoLimitStatus,
+} from '../utils/photoTimeline';
 import { notify } from '../utils/notificationStore';
 import {
   MapPin,
@@ -55,6 +60,8 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const photoCount = getPhotoCount(signs);
+  const atPhotoLimit = photoCount >= MAX_PHOTOS_PER_SCENE;
 
   // Determine fallback coordinate along the active route if available
   const getFallbackLocation = (): [number, number] => {
@@ -137,11 +144,31 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
     }
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    for (const file of files) {
+  const processFilesWithLimit = async (files: File[]) => {
+    if (files.length === 0) return;
+    const status = getPhotoLimitStatus(signs, files.length);
+    if (status.atLimit || status.allowedToAdd <= 0) {
+      notify.warning(
+        `Maximum of ${MAX_PHOTOS_PER_SCENE} photos per scene reached. Delete a photo to add another.`
+      );
+      return;
+    }
+
+    const accepted = files.slice(0, status.allowedToAdd);
+    if (accepted.length < files.length) {
+      notify.warning(
+        `Only ${accepted.length} photo${accepted.length === 1 ? '' : 's'} added (${MAX_PHOTOS_PER_SCENE} photos per scene limit).`
+      );
+    }
+
+    for (const file of accepted) {
       await processPhotoFile(file);
     }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    await processFilesWithLimit(files);
     e.target.value = '';
   };
 
@@ -192,31 +219,51 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
       </div>
 
       {/* Auto-Place Geo-Tagged Photo Dropzone */}
-      <label
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={async (e) => {
-          e.preventDefault();
-          const files = Array.from(e.dataTransfer.files || []);
-          for (const file of files) {
-            await processPhotoFile(file);
-          }
-        }}
-        className="border-2 border-dashed border-[var(--border)] hover:border-[var(--accent)] rounded-xl p-3.5 flex flex-col items-center justify-center cursor-pointer transition-colors group bg-[var(--panel-2)] text-center"
-      >
-        <Camera className="w-5 h-5 text-[var(--muted)] group-hover:text-[var(--accent)] mb-1.5 transition-colors" />
-        <span className="font-semibold text-[var(--text)]">Drop Phone Photos</span>
-        <span className="text-[10px] text-[var(--muted)] mt-0.5">
-          Reads EXIF GPS tags to auto-place photos where taken
-        </span>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept="image/jpeg,image/png,image/webp"
-          onChange={handlePhotoUpload}
-          className="hidden"
-        />
-      </label>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="font-bold text-teal-400 uppercase tracking-wider">PHOTOS</span>
+          <span
+            data-testid="photo-count-badge"
+            className={`font-mono font-bold ${
+              atPhotoLimit ? 'text-amber-400' : 'text-slate-400'
+            }`}
+          >
+            {photoCount} / {MAX_PHOTOS_PER_SCENE}
+          </span>
+        </div>
+        <label
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={async (e) => {
+            e.preventDefault();
+            const files = Array.from(e.dataTransfer.files || []);
+            await processFilesWithLimit(files);
+          }}
+          className={`border-2 border-dashed rounded-xl p-3.5 flex flex-col items-center justify-center transition-colors group bg-[var(--panel-2)] text-center ${
+            atPhotoLimit
+              ? 'border-slate-700 opacity-50 cursor-not-allowed'
+              : 'border-[var(--border)] hover:border-[var(--accent)] cursor-pointer'
+          }`}
+        >
+          <Camera className="w-5 h-5 text-[var(--muted)] group-hover:text-[var(--accent)] mb-1.5 transition-colors" />
+          <span className="font-semibold text-[var(--text)]">
+            {atPhotoLimit ? 'Photo Limit Reached' : 'Drop Phone Photos'}
+          </span>
+          <span className="text-[10px] text-[var(--muted)] mt-0.5">
+            {atPhotoLimit
+              ? `Maximum ${MAX_PHOTOS_PER_SCENE} photos per scene. Delete a photo to add another.`
+              : 'Reads EXIF GPS tags to auto-place photos where taken'}
+          </span>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            disabled={atPhotoLimit}
+            accept="image/jpeg,image/png,image/webp"
+            onChange={handlePhotoUpload}
+            className="hidden"
+          />
+        </label>
+      </div>
 
       {/* Create Sign Buttons (Oct 8 changelog: camp, start arch, finish flag, hotel) */}
       <div className="group">
@@ -271,9 +318,19 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
             <span className="text-[9px] font-semibold text-[var(--text)]">Text</span>
           </button>
           <button
-            onClick={() => fileInputRef.current?.click()}
-            className="p-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] hover:border-[var(--accent)] flex flex-col items-center justify-center space-y-1 transition-all col-span-2"
-            title="Photo callout"
+            type="button"
+            disabled={atPhotoLimit}
+            onClick={() => !atPhotoLimit && fileInputRef.current?.click()}
+            className={`p-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] flex flex-col items-center justify-center space-y-1 transition-all col-span-2 ${
+              atPhotoLimit
+                ? 'opacity-50 cursor-not-allowed'
+                : 'hover:border-[var(--accent)] cursor-pointer'
+            }`}
+            title={
+              atPhotoLimit
+                ? `Maximum ${MAX_PHOTOS_PER_SCENE} photos per scene reached`
+                : 'Photo callout'
+            }
           >
             <ImageIcon className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span className="text-[9px] font-semibold text-[var(--text)]">Upload Photo</span>
@@ -415,10 +472,11 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                 </div>
               </div>
 
-              {/* Pause duration (Oct 20 changelog: up to 20 seconds) */}
+              {/* Display duration (reuses pauseSec safely, default 2s when 0) */}
               <div className="flex items-center justify-between pt-1">
-                <span className="text-[10px] text-[var(--muted)]">Pause animation:</span>
+                <span className="text-[10px] text-[var(--muted)]">Show photo for:</span>
                 <select
+                  aria-label={`Show photo for ${sign.text}`}
                   value={sign.pauseSec ?? 0}
                   onChange={(e) => onUpdateSign({ ...sign, pauseSec: Number(e.target.value) })}
                   className="bg-[var(--panel)] border border-[var(--border)] rounded px-2 py-0.5 text-[11px] text-[var(--text)]"

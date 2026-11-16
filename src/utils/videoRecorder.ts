@@ -11,6 +11,12 @@ export interface RenderOptions {
   fps: number;
   aspectRatio?: AspectRatioOption;
   onFrame?: (elapsedSec: number, dtSec: number, rafTime: number) => void;
+  onDrawOverlay?: (
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    elapsedSec: number
+  ) => void;
   onProgress?: (percent: number, text: string) => void;
   onFinish?: (blob: Blob, filename: string) => void;
   onCancel?: () => void;
@@ -317,6 +323,7 @@ export function startCanvasRecording(
           overlayRect.dh
         );
       }
+      options.onDrawOverlay?.(ctx, width, height, elapsedSec);
     }
 
     updateSvgSnapshot();

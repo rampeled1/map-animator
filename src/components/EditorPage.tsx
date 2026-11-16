@@ -57,6 +57,11 @@ import {
   getExportDimensions,
   resolveExportSceneAtTime,
 } from '../utils/videoRecorder';
+import {
+  buildScenePhotoSchedule,
+  evaluatePhotoPresentationAtTime,
+  computePhotoLayout,
+} from '../utils/photoTimeline';
 import { notify, dismissNotification } from '../utils/notificationStore';
 import { mapPresetToCameraBlocks, shortestAngularDiff } from '../utils/cameraPresetMapper';
 import { getSmoothSnakePath } from '../utils/snakePathInterpolation';
@@ -485,6 +490,31 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     quickPreviewDistanceProgress
   );
 
+  const scenePhotoSchedule = useMemo(() => {
+    const pts =
+      canonicalRoute?.calculatedGeometry && canonicalRoute.calculatedGeometry.length > 0
+        ? canonicalRoute.calculatedGeometry
+        : projectRoutes[0]?.points || [];
+    return buildScenePhotoSchedule({
+      signs: activeScene.signs || [],
+      routePoints: pts,
+      totalRouteDistanceKm: totalPreviewDistanceKm,
+      precomputedTimeline: precomputedProjectTimeline,
+      sceneIndex: activeSceneIndex,
+      sceneDurationSec: duration,
+      unit: activeScene.overlays?.unit,
+    });
+  }, [
+    activeScene.signs,
+    activeScene.overlays?.unit,
+    activeSceneIndex,
+    duration,
+    canonicalRoute?.calculatedGeometry,
+    projectRoutes,
+    totalPreviewDistanceKm,
+    precomputedProjectTimeline,
+  ]);
+
   const invalidateRouteAndStopPreview = () => {
     if (previewRafRef.current !== null) {
       cancelAnimationFrame(previewRafRef.current);
@@ -495,6 +525,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     previewProgressRef.current = 0;
     mapViewerRef.current?.updatePlaybackFrame({
       progress: 0,
+      currentTime: 0,
       dtSec: 0,
       rafTime: performance.now(),
       isPlaying: false,
@@ -515,6 +546,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     setQuickPreviewState('paused');
     mapViewerRef.current?.updatePlaybackFrame({
       progress: resolveQuickPreviewRouteProgress(previewProgressRef.current),
+      currentTime: previewProgressRef.current * duration,
       dtSec: 0,
       rafTime: performance.now(),
       isPlaying: false,
@@ -568,6 +600,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     setQuickPreviewState((prev) => (prev === 'idle' || prev === 'finished' ? 'paused' : prev));
     mapViewerRef.current?.updatePlaybackFrame({
       progress: resolveQuickPreviewRouteProgress(clamped),
+      currentTime: clamped * duration,
       dtSec: 0,
       rafTime: performance.now(),
       isPlaying: false,
@@ -594,6 +627,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       previewProgressRef.current = 1;
       mapViewerRef.current?.updatePlaybackFrame({
         progress: resolveQuickPreviewRouteProgress(1),
+        currentTime: durationSec,
         dtSec: 0,
         rafTime: performance.now(),
         isPlaying: false,
@@ -620,6 +654,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         previewRafRef.current = null;
         mapViewerRef.current?.updatePlaybackFrame({
           progress: resolveQuickPreviewRouteProgress(1),
+          currentTime: durationSec,
           dtSec: deltaSec,
           rafTime: now,
           isPlaying: false,
@@ -633,6 +668,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         // High-frequency 60Hz update directly to MapViewer (camera, vehicle, SVG route)
         mapViewerRef.current?.updatePlaybackFrame({
           progress: resolveQuickPreviewRouteProgress(nextProgress),
+          currentTime: nextProgress * durationSec,
           dtSec: deltaSec,
           rafTime: now,
           isPlaying: false,
@@ -1474,6 +1510,34 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         ? precomputeProjectTimeline(exportRouteSnapshot, scenesSnapshot, cfg.fps)
         : null;
 
+    const exportRoutePts =
+      exportRouteSnapshot?.calculatedGeometry && exportRouteSnapshot.calculatedGeometry.length > 0
+        ? exportRouteSnapshot.calculatedGeometry
+        : projectRoutes[0]?.points || [];
+
+    const exportSceneSchedules = scenesSnapshot.map((sc, sIdx) =>
+      buildScenePhotoSchedule({
+        signs: sc.signs || [],
+        routePoints: exportRoutePts,
+        totalRouteDistanceKm: totalPreviewDistanceKm,
+        precomputedTimeline: exportPrecomputedTimeline,
+        sceneIndex: sIdx,
+        sceneDurationSec: sc.duration || 40,
+        unit: sc.overlays?.unit,
+      })
+    );
+
+    const decodedPhotoImages = new Map<string, HTMLImageElement>();
+    for (const sc of scenesSnapshot) {
+      for (const s of sc.signs || []) {
+        if (s.style === 'photo' && s.photoUrl && !decodedPhotoImages.has(s.id)) {
+          const img = new Image();
+          img.src = s.photoUrl;
+          decodedPhotoImages.set(s.id, img);
+        }
+      }
+    }
+
     try {
       exportRecorderRef.current = startCanvasRecording(exportStageRef.current, project.name, {
         durationSec: cfg.durationSec,
@@ -1512,6 +1576,99 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             isQuickPreview: false,
             isSeek: elapsedSec === 0,
           });
+        },
+        onDrawOverlay: (ctx, width, height, elapsedSec) => {
+          if (exportSessionIdRef.current !== sessionId) return;
+          const resolved = resolveExportSceneAtTime(
+            scenesSnapshot,
+            elapsedSec,
+            cfg.renderAllScenes,
+            cfg.initialSceneIndex
+          );
+          const schedule = exportSceneSchedules[resolved.sceneIndex];
+          const presentation = evaluatePhotoPresentationAtTime(schedule, resolved.localTime);
+          if (!presentation) return;
+
+          const sign = presentation.item.sign;
+          const img = decodedPhotoImages.get(sign.id);
+          if (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
+
+          const expScene = scenesSnapshot[resolved.sceneIndex];
+          const frame = { x: 0, y: 0, width, height };
+          const scale = Math.min(width, height) / 1080 || 1;
+          const anchorPos =
+            exportMapViewerRef.current?.getProjectedPoint?.(sign.lng, sign.lat) ?? null;
+
+          const layout = computePhotoLayout({
+            presentation,
+            frame,
+            scale,
+            hasCompass: Boolean(expScene?.overlays?.showCompass),
+            cameraPreset,
+            imageAspectRatio: img.naturalWidth / img.naturalHeight,
+            anchorPos,
+          });
+
+          ctx.save();
+          ctx.globalAlpha = layout.opacity;
+
+          if (
+            layout.anchorX !== null &&
+            layout.anchorY !== null &&
+            layout.leaderOpacity > 0.01
+          ) {
+            ctx.save();
+            ctx.globalAlpha = layout.opacity * layout.leaderOpacity;
+            const ax = layout.anchorX;
+            const ay = layout.anchorY;
+            ctx.beginPath();
+            ctx.moveTo(ax, ay);
+            ctx.bezierCurveTo(
+              ax,
+              ay - 20 * scale,
+              layout.centerX,
+              ay - 30 * scale + (layout.centerY - (ay - 30 * scale)) * 0.5,
+              layout.centerX,
+              layout.centerY
+            );
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([4, 3]);
+            ctx.stroke();
+
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(ax, ay, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = '#1b1f24';
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          const cardX = layout.centerX - layout.width / 2;
+          const cardY = layout.centerY - layout.height / 2;
+          const r = layout.cornerRadius;
+
+          ctx.beginPath();
+          ctx.roundRect(cardX, cardY, layout.width, layout.height, r);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#1b1f24';
+          ctx.stroke();
+
+          const pad = Math.max(3, 4 * scale);
+          const imgW = Math.max(4, layout.width - pad * 2);
+          const imgH = Math.max(4, layout.height - pad * 2);
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(cardX + pad, cardY + pad, imgW, imgH, Math.max(3, r - 2));
+          ctx.clip();
+          ctx.drawImage(img, cardX + pad, cardY + pad, imgW, imgH);
+          ctx.restore();
+          ctx.restore();
         },
         onProgress: (p, status) => {
           if (exportSessionIdRef.current !== sessionId) return;
@@ -2641,9 +2798,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             size={project.size}
             routes={projectRoutes}
             signs={activeScene.signs}
+            photoSchedule={scenePhotoSchedule}
             totalRouteDistanceKm={totalPreviewDistanceKm}
             currentStep={currentStep}
-            currentTime={currentTime}
+            currentTime={quickPreviewState !== 'idle' ? quickPreviewProgress * duration : currentTime}
             duration={duration}
             routeProgress={
               quickPreviewState !== 'idle'

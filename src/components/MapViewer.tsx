@@ -32,6 +32,11 @@ import {
   getCameraClipW,
   type OptionARouteProjection,
 } from '../utils/routeProjection';
+import {
+  ScenePhotoSchedule,
+  evaluatePhotoPresentationAtTime,
+  computePhotoLayout,
+} from '../utils/photoTimeline';
 
 export {
   computeOptionARouteProjection,
@@ -51,6 +56,7 @@ export interface PlaybackFrameParams {
 
 export interface MapViewerHandle {
   updatePlaybackFrame: (params: PlaybackFrameParams) => void;
+  getProjectedPoint?: (lng: number, lat: number) => { x: number; y: number } | null;
 }
 
 export interface MapViewerProps {
@@ -66,6 +72,7 @@ export interface MapViewerProps {
   currentStep?: StepId;
   activeRouteId?: string;
   signs?: MapSign[];
+  photoSchedule?: ScenePhotoSchedule | null;
   totalRouteDistanceKm?: number;
   cameraBlock?: CameraBlock;
   cameraBlocks?: CameraBlock[];
@@ -453,6 +460,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   size = 1080,
   routes,
   signs,
+  photoSchedule,
   totalRouteDistanceKm,
   currentStep = 'route',
   currentTime,
@@ -597,6 +605,27 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   const svgStartDotRef = useRef<SVGCircleElement | null>(null);
   const svgTipGroupRef = useRef<SVGGElement | null>(null);
 
+  // Direct SVG element refs for 60 Hz active photo overlay
+  const svgActivePhotoGroupRef = useRef<SVGGElement | null>(null);
+  const svgPhotoShadowRef = useRef<SVGEllipseElement | null>(null);
+  const svgPhotoLeaderRef = useRef<SVGPathElement | null>(null);
+  const svgPhotoAnchorDotRef = useRef<SVGCircleElement | null>(null);
+  const svgPhotoCardGroupRef = useRef<SVGGElement | null>(null);
+  const svgPhotoCardBgRef = useRef<SVGRectElement | null>(null);
+  const svgPhotoClipRectRef = useRef<SVGRectElement | null>(null);
+  const svgPhotoImageRef = useRef<SVGImageElement | null>(null);
+
+  const photoScheduleRef = useRef<ScenePhotoSchedule | null | undefined>(photoSchedule);
+  photoScheduleRef.current = photoSchedule;
+  const photoAspectCacheRef = useRef<Map<string, number>>(new Map());
+  const frameRef = useRef<{ x: number; y: number; width: number; height: number }>({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
+  const scaleRef = useRef<number>(1);
+
   // Cached per-frame snake path and SVG projection to avoid duplicate computation during 30 Hz React commits
   const lastPlaybackProjectionRef = useRef<{
     routeId: string;
@@ -627,8 +656,149 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   const orbitDirectionRef = useRef(orbitDirection);
   orbitDirectionRef.current = orbitDirection;
 
+  const applyImperativePhotoFrame = (map: maplibregl.Map, localTimeSec: number) => {
+    const group = svgActivePhotoGroupRef.current;
+    if (!group) return;
+
+    const inStaticSignsMode =
+      currentStepRef.current === 'signs' &&
+      !isPlaybackActiveRef.current &&
+      localTimeSec <= 0;
+
+    if (isExportRef.current || inStaticSignsMode) {
+      group.style.display = 'none';
+      return;
+    }
+
+    const presentation = evaluatePhotoPresentationAtTime(
+      photoScheduleRef.current,
+      localTimeSec
+    );
+    if (!presentation || frameRef.current.width <= 0 || frameRef.current.height <= 0) {
+      group.style.display = 'none';
+      return;
+    }
+
+    const sign = presentation.item.sign;
+    const clipW = getCameraClipW(map, sign.lng, sign.lat, 0);
+    let anchorPos: { x: number; y: number } | null = null;
+    if (clipW > 0.05) {
+      const projected = map.project([sign.lng, sign.lat]);
+      if (Number.isFinite(projected.x) && Number.isFinite(projected.y)) {
+        anchorPos = { x: projected.x, y: projected.y };
+      }
+    }
+
+    const layout = computePhotoLayout({
+      presentation,
+      frame: frameRef.current,
+      scale: scaleRef.current,
+      hasCompass: Boolean(overlaysRef.current?.showCompass),
+      cameraPreset: cameraPresetRef.current,
+      imageAspectRatio: photoAspectCacheRef.current.get(sign.id) ?? 1,
+      anchorPos,
+    });
+
+    group.style.display = '';
+    group.setAttribute('opacity', layout.opacity.toFixed(3));
+
+    const pad = Math.max(3, 4 * scaleRef.current);
+    const imgW = Math.max(4, layout.width - pad * 2);
+    const imgH = Math.max(4, layout.height - pad * 2);
+
+    if (svgPhotoCardGroupRef.current) {
+      svgPhotoCardGroupRef.current.setAttribute(
+        'transform',
+        `translate(${layout.centerX.toFixed(1)}, ${layout.centerY.toFixed(1)})`
+      );
+    }
+    if (svgPhotoCardBgRef.current) {
+      svgPhotoCardBgRef.current.setAttribute('x', (-layout.width / 2).toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('y', (-layout.height / 2).toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('width', layout.width.toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('height', layout.height.toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('rx', layout.cornerRadius.toFixed(1));
+    }
+    if (svgPhotoClipRectRef.current) {
+      svgPhotoClipRectRef.current.setAttribute('x', (-imgW / 2).toFixed(1));
+      svgPhotoClipRectRef.current.setAttribute('y', (-imgH / 2).toFixed(1));
+      svgPhotoClipRectRef.current.setAttribute('width', imgW.toFixed(1));
+      svgPhotoClipRectRef.current.setAttribute('height', imgH.toFixed(1));
+      svgPhotoClipRectRef.current.setAttribute(
+        'rx',
+        Math.max(3, layout.cornerRadius - 2).toFixed(1)
+      );
+    }
+    if (svgPhotoImageRef.current) {
+      if (svgPhotoImageRef.current.getAttribute('href') !== (sign.photoUrl || '')) {
+        svgPhotoImageRef.current.setAttribute('href', sign.photoUrl || '');
+      }
+      svgPhotoImageRef.current.setAttribute('x', (-imgW / 2).toFixed(1));
+      svgPhotoImageRef.current.setAttribute('y', (-imgH / 2).toFixed(1));
+      svgPhotoImageRef.current.setAttribute('width', imgW.toFixed(1));
+      svgPhotoImageRef.current.setAttribute('height', imgH.toFixed(1));
+    }
+
+    const showLeader =
+      layout.anchorX !== null &&
+      layout.anchorY !== null &&
+      layout.leaderOpacity > 0.01;
+    if (svgPhotoLeaderRef.current) {
+      if (showLeader) {
+        const ax = layout.anchorX!;
+        const ay = layout.anchorY!;
+        const cx1 = ax;
+        const cy1 = ay - 20 * scaleRef.current;
+        const cx2 = layout.centerX;
+        const cy2 = lerpCoord(ay - 30 * scaleRef.current, layout.centerY, 0.5);
+        svgPhotoLeaderRef.current.setAttribute(
+          'd',
+          `M ${ax.toFixed(1)} ${ay.toFixed(1)} C ${cx1.toFixed(1)} ${cy1.toFixed(1)}, ${cx2.toFixed(1)} ${cy2.toFixed(1)}, ${layout.centerX.toFixed(1)} ${layout.centerY.toFixed(1)}`
+        );
+        svgPhotoLeaderRef.current.setAttribute('opacity', layout.leaderOpacity.toFixed(3));
+        svgPhotoLeaderRef.current.style.display = '';
+      } else {
+        svgPhotoLeaderRef.current.style.display = 'none';
+      }
+    }
+    if (svgPhotoAnchorDotRef.current) {
+      if (showLeader) {
+        svgPhotoAnchorDotRef.current.setAttribute('cx', layout.anchorX!.toFixed(1));
+        svgPhotoAnchorDotRef.current.setAttribute('cy', layout.anchorY!.toFixed(1));
+        svgPhotoAnchorDotRef.current.setAttribute('opacity', layout.leaderOpacity.toFixed(3));
+        svgPhotoAnchorDotRef.current.style.display = '';
+      } else {
+        svgPhotoAnchorDotRef.current.style.display = 'none';
+      }
+    }
+    if (svgPhotoShadowRef.current) {
+      if (showLeader) {
+        svgPhotoShadowRef.current.setAttribute('cx', layout.anchorX!.toFixed(1));
+        svgPhotoShadowRef.current.setAttribute('cy', layout.anchorY!.toFixed(1));
+        svgPhotoShadowRef.current.setAttribute('rx', (4 * scaleRef.current).toFixed(1));
+        svgPhotoShadowRef.current.setAttribute('ry', (2 * scaleRef.current).toFixed(1));
+        svgPhotoShadowRef.current.setAttribute('opacity', layout.leaderOpacity.toFixed(3));
+        svgPhotoShadowRef.current.style.display = '';
+      } else {
+        svgPhotoShadowRef.current.style.display = 'none';
+      }
+    }
+  };
+
+  function lerpCoord(a: number, b: number, t: number): number {
+    return a + (b - a) * t;
+  }
+
   // Single Authoritative Playback Clock imperative handle
   useImperativeHandle(ref, () => ({
+    getProjectedPoint: (lng: number, lat: number) => {
+      const map = mapRef.current;
+      if (!map) return null;
+      if (getCameraClipW(map, lng, lat, 0) <= 0.05) return null;
+      const p = map.project([lng, lat]);
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+      return { x: p.x, y: p.y };
+    },
     updatePlaybackFrame: (params: PlaybackFrameParams) => {
       const map = mapRef.current;
       if (!map || !routesRef.current[0]?.points?.length) return;
@@ -898,6 +1068,10 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
         if (svgPathColorRef.current) svgPathColorRef.current.setAttribute('d', '');
         if (svgStartDotRef.current) svgStartDotRef.current.style.display = 'none';
         if (svgTipGroupRef.current) svgTipGroupRef.current.style.display = 'none';
+      }
+
+      if (params.currentTime !== undefined) {
+        applyImperativePhotoFrame(map, params.currentTime);
       }
     },
   }));
@@ -1560,6 +1734,56 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     ? { x: 0, y: 0, width: viewSize.w || resW, height: viewSize.h || resH }
     : computeFrameRect(viewSize.w, viewSize.h, resW, resH);
   const scale = Math.min(frame.width, frame.height) / 1080 || 1;
+  frameRef.current = frame;
+  scaleRef.current = scale;
+
+  // Preload photo aspect ratios cleanly in memory without modifying stored project data
+  useEffect(() => {
+    if (!signs) return;
+    let cancelled = false;
+    for (const s of signs) {
+      if (s.style === 'photo' && s.photoUrl && !photoAspectCacheRef.current.has(s.id)) {
+        const img = new Image();
+        img.onload = () => {
+          if (cancelled) return;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            photoAspectCacheRef.current.set(s.id, img.naturalWidth / img.naturalHeight);
+            if (!isPlaybackActiveRef.current && mapRef.current) {
+              applyImperativePhotoFrame(mapRef.current, currentTime ?? 0);
+            }
+          }
+        };
+        img.src = s.photoUrl;
+      }
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [signs]);
+
+  // Sync imperative photo overlay when paused, scrubbed, or switching scenes/steps
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || isPlaybackActive) return;
+    const tLocal =
+      isQuickPreviewActive && quickPreviewProgress !== undefined && duration
+        ? quickPreviewProgress * duration
+        : currentTime ?? 0;
+    applyImperativePhotoFrame(map, tLocal);
+  }, [
+    currentTime,
+    duration,
+    isQuickPreviewActive,
+    quickPreviewProgress,
+    photoSchedule,
+    cameraPreset,
+    currentStep,
+    viewSize.w,
+    viewSize.h,
+    aspectRatio,
+    isPlaybackActive,
+    overlays?.showCompass,
+  ]);
   wholeTourFramingRef.current = {
     viewW: isExport ? viewSize.w || resW : viewSize.w,
     viewH: isExport ? viewSize.h || resH : viewSize.h,
@@ -2111,22 +2335,23 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 mainPts.length - 1,
                 Math.max(0, Math.floor(mainPts.length * progressRatio))
               );
+              const isStaticSignsEditing =
+                currentStep === 'signs' &&
+                !isPlaybackActive &&
+                (currentTime === undefined || currentTime === 0);
 
               // Filter visible signs by triggerMode ('always' | 'onPassed' | 'whilePassing')
+              // Animated photos are rendered sequentially via svgActivePhotoGroupRef.
               const visibleSigns = signs.filter((sign) => {
+                if (sign.style === 'photo') {
+                  return isStaticSignsEditing && Boolean(sign.photoUrl);
+                }
                 // While editing in the Signs step and not playing, show all signs so user can see/drag them
                 if (currentStep === 'signs' && !isPlaying) return true;
                 if (sign.triggerMode === 'always' || mainPts.length === 0) return true;
 
-                // Dedicated B11 distance-based photo positioning:
-                // When sign has routeDistanceKm, compare against traveled distance along route
-                // and keep photo visible until playback completes (end of video)
                 if (sign.routeDistanceKm !== undefined && (totalRouteDistanceKm || 0) > 0) {
-                  const effectiveProgress =
-                    isQuickPreviewActive && quickPreviewProgress !== undefined
-                      ? quickPreviewProgress
-                      : progressRatio;
-                  const traveledKm = effectiveProgress * (totalRouteDistanceKm || 0);
+                  const traveledKm = progressRatio * (totalRouteDistanceKm || 0);
                   return traveledKm >= sign.routeDistanceKm;
                 }
 
@@ -2151,8 +2376,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 return true;
               });
 
-              const activePhotos = visibleSigns.filter((s) => s.style === 'photo' && s.photoUrl);
               return visibleSigns.map((sign) => {
+                if (getCameraClipW(map, sign.lng, sign.lat, 0) <= 0.05) return null;
                 const p = map.project([sign.lng, sign.lat]);
                 const signDragProps =
                   currentStep === 'signs'
@@ -2169,28 +2394,22 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                       }
                     : {};
 
-                // Side-by-side photo layout on leader strings (Oct 29 changelog)
+                // Static draggable photo markers when editing in Step 5 at t = 0
                 if (sign.style === 'photo' && sign.photoUrl) {
-                  const photoIdx = activePhotos.findIndex((s) => s.id === sign.id);
-                  const totalPhotos = activePhotos.length;
-                  const offsetX =
-                    totalPhotos > 1 ? (photoIdx - (totalPhotos - 1) / 2) * 85 * scale : 0;
                   const cardY = -65 * scale;
 
                   return (
                     <g key={sign.id} transform={`translate(${p.x}, ${p.y})`} {...signDragProps}>
                       <ellipse cx={0} cy={0} rx={4 * scale} ry={2 * scale} fill="rgba(0,0,0,0.4)" />
-                      {/* Leader string from ground spot to photo card */}
                       <path
-                        d={`M 0 0 C 0 ${-20 * scale}, ${offsetX} ${-30 * scale}, ${offsetX} ${cardY}`}
+                        d={`M 0 0 L 0 ${cardY}`}
                         stroke="#ffffff"
                         strokeWidth="1.8"
                         strokeDasharray="3 3"
                         fill="none"
                       />
                       <circle cx={0} cy={0} r={3} fill="#ffffff" stroke="#1b1f24" strokeWidth="1" />
-                      {/* Photo card thumbnail */}
-                      <g transform={`translate(${offsetX}, ${cardY})`}>
+                      <g transform={`translate(0, ${cardY})`}>
                         <rect
                           x={-28 * scale}
                           y={-28 * scale}
@@ -2208,7 +2427,6 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                           width={50 * scale}
                           height={50 * scale}
                           preserveAspectRatio="xMidYMid slice"
-                          clipPath="inset(0 round 6px)"
                         />
                       </g>
                     </g>
@@ -2301,6 +2519,49 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
           )}
 
           {/* Overlays HUD: Trip Title & Subtitle (Draggable Map Object) */}
+          {!isExport && (
+            <g ref={svgActivePhotoGroupRef} data-testid="active-photo-overlay" style={{ display: 'none', pointerEvents: 'none' }}>
+              <defs>
+                <clipPath id="active-photo-clip">
+                  <rect ref={svgPhotoClipRectRef} x="-25" y="-25" width="50" height="50" rx="6" />
+                </clipPath>
+              </defs>
+              <ellipse ref={svgPhotoShadowRef} cx="0" cy="0" rx="4" ry="2" fill="rgba(0,0,0,0.4)" />
+              <path
+                ref={svgPhotoLeaderRef}
+                d="M 0 0 L 0 0"
+                stroke="#ffffff"
+                strokeWidth="2"
+                strokeDasharray="4 3"
+                fill="none"
+              />
+              <circle ref={svgPhotoAnchorDotRef} cx="0" cy="0" r="3.5" fill="#ffffff" stroke="#1b1f24" strokeWidth="1.2" />
+              <g ref={svgPhotoCardGroupRef} transform="translate(0, 0)">
+                <rect
+                  ref={svgPhotoCardBgRef}
+                  x="-28"
+                  y="-28"
+                  width="56"
+                  height="56"
+                  rx="8"
+                  fill="#ffffff"
+                  stroke="#1b1f24"
+                  strokeWidth="2"
+                />
+                <image
+                  ref={svgPhotoImageRef}
+                  href=""
+                  x="-25"
+                  y="-25"
+                  width="50"
+                  height="50"
+                  preserveAspectRatio="xMidYMid slice"
+                  clipPath="url(#active-photo-clip)"
+                />
+              </g>
+            </g>
+          )}
+
           {overlays?.title && (
             <g
               data-testid="draggable-title-hud"
