@@ -62,6 +62,7 @@ export interface PlaybackFrameParams {
 export interface MapViewerHandle {
   updatePlaybackFrame: (params: PlaybackFrameParams) => void;
   getProjectedPoint?: (lng: number, lat: number) => { x: number; y: number } | null;
+  waitForExportReady?: (timeoutMs?: number) => Promise<void>;
 }
 
 export interface MapViewerProps {
@@ -110,6 +111,8 @@ export interface MapViewerProps {
   onAddPoint?: (point: { lng: number; lat: number }) => void;
   onAddSign?: (sign: MapSign) => void;
   onUpdateSign?: (sign: MapSign) => void;
+  selectedSignId?: string | null;
+  onSelectSign?: (id: string) => void;
   onMapCameraChange?: (cam: {
     changeType?: 'zoom' | 'pitch' | 'rotate';
     zoom: number;
@@ -504,6 +507,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   onAddPoint,
   onAddSign,
   onUpdateSign,
+  selectedSignId = null,
+  onSelectSign,
   onMapCameraChange,
   onStartInteraction,
   onMoveInteraction,
@@ -698,9 +703,12 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
       markerEl.setAttribute('transform', `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`);
 
       const labelEl = stopLabelGroupRefs.current.get(desc.id);
-      if (labelEl && desc.label) {
+      if (labelEl && desc.lines.length > 0) {
         const dx = computeClampedLabelOffsetX(p.x, desc.pillWidth, frame);
-        labelEl.setAttribute('transform', `translate(${dx.toFixed(1)}, ${(-48 * scale).toFixed(1)})`);
+        labelEl.setAttribute(
+          'transform',
+          `translate(${dx.toFixed(1)}, ${(desc.pillOffsetY * scale).toFixed(1)})`
+        );
       }
     }
   };
@@ -711,8 +719,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
 
     const inStaticSignsMode =
       currentStepRef.current === 'signs' &&
-      !isPlaybackActiveRef.current &&
-      localTimeSec <= 0;
+      !isPlaybackActiveRef.current;
 
     if (isExportRef.current || inStaticSignsMode) {
       group.style.display = 'none';
@@ -847,6 +854,62 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
       const p = map.project([lng, lat]);
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
       return { x: p.x, y: p.y };
+    },
+    waitForExportReady: (timeoutMs: number = 15000) => {
+      return new Promise<void>((resolve, reject) => {
+        const map = mapRef.current;
+        if (!map) {
+          reject(new Error('Export map instance is not initialized.'));
+          return;
+        }
+        let settled = false;
+        let timerId: ReturnType<typeof setTimeout> | null = null;
+
+        const cleanup = () => {
+          if (timerId !== null) {
+            clearTimeout(timerId);
+            timerId = null;
+          }
+          map.off('idle', checkReady);
+          map.off('render', checkReady);
+          map.off('sourcedata', checkReady);
+          map.off('data', checkReady);
+        };
+
+        const finishReady = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => resolve());
+          });
+        };
+
+        const checkReady = () => {
+          if (settled) return;
+          if (map.isStyleLoaded() && map.areTilesLoaded() && map.loaded()) {
+            finishReady();
+          }
+        };
+
+        timerId = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (map.isStyleLoaded() && map.areTilesLoaded()) {
+            resolve();
+          } else {
+            reject(new Error('Timed out waiting for map tiles and terrain to finish loading.'));
+          }
+        }, timeoutMs);
+
+        map.on('idle', checkReady);
+        map.on('render', checkReady);
+        map.on('sourcedata', checkReady);
+        map.on('data', checkReady);
+        map.triggerRepaint();
+        checkReady();
+      });
     },
     updatePlaybackFrame: (params: PlaybackFrameParams) => {
       const map = mapRef.current;
@@ -1351,8 +1414,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
         }
         onExportReadyRef.current?.();
       };
-      map.once('idle', notifyExportReady);
-      exportReadyFallbackTimer = setTimeout(notifyExportReady, 2500);
+      map.once('load', notifyExportReady);
+      map.once('style.load', notifyExportReady);
+      exportReadyFallbackTimer = setTimeout(notifyExportReady, 3000);
     }
 
     const handleCameraUserChange = (
@@ -2403,10 +2467,11 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
               ? shouldHidePlaneSvgRoute(route.hideLine)
               : Boolean(route.hideLine || (hasFlightElevation && isPlaybackActive));
 
-            const strokeW = Math.max(
-              3,
-              ((route.width !== undefined && route.width <= 4) ? route.width : 3.5) * scale
-            );
+            const baseWidth =
+              Number.isFinite(route.width) && (route.width as number) > 0
+                ? (route.width as number)
+                : 6;
+            const strokeW = Math.max(2, baseWidth * scale);
             const dashArray =
               route.style === 'dashed'
                 ? `${strokeW * 1.8} ${strokeW * 1.9}`
@@ -2513,8 +2578,25 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
               );
               const isStaticSignsEditing =
                 currentStep === 'signs' &&
-                !isPlaybackActive &&
-                (currentTime === undefined || currentTime === 0);
+                !isPlaying &&
+                !isPlaybackActive;
+
+              const photoSigns = signs.filter((s) => s.style === 'photo' && s.photoUrl);
+              const photoOrderById = new Map<string, number>();
+              photoSigns.forEach((s, i) => photoOrderById.set(s.id, i + 1));
+
+              // Group co-located photos so multiple photos at the same location fan out cleanly
+              const clusterCounts = new Map<string, number>();
+              const photoClusterOffsetById = new Map<string, { dx: number; dy: number }>();
+              for (const s of photoSigns) {
+                const key = `${s.lng.toFixed(4)},${s.lat.toFixed(4)}`;
+                const idxInCluster = clusterCounts.get(key) || 0;
+                clusterCounts.set(key, idxInCluster + 1);
+                photoClusterOffsetById.set(s.id, {
+                  dx: idxInCluster * 18 * scale,
+                  dy: -idxInCluster * 14 * scale,
+                });
+              }
 
               // Filter visible signs by triggerMode ('always' | 'onPassed' | 'whilePassing')
               // Animated photos are rendered sequentially via svgActivePhotoGroupRef.
@@ -2570,22 +2652,47 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                       }
                     : {};
 
-                // Static draggable photo markers when editing in Step 5 at t = 0
+                // Static draggable photo markers when editing in Photos tab
                 if (sign.style === 'photo' && sign.photoUrl) {
-                  const cardY = -65 * scale;
+                  const isSelected = selectedSignId === sign.id;
+                  const photoNum = photoOrderById.get(sign.id) ?? 1;
+                  const fan = photoClusterOffsetById.get(sign.id) || { dx: 0, dy: 0 };
+                  const cardX = fan.dx;
+                  const cardY = -65 * scale + fan.dy;
+                  const cardScale = isSelected ? 1.15 : 1;
 
                   return (
-                    <g key={sign.id} transform={`translate(${p.x}, ${p.y})`} {...signDragProps}>
-                      <ellipse cx={0} cy={0} rx={4 * scale} ry={2 * scale} fill="rgba(0,0,0,0.4)" />
+                    <g
+                      key={sign.id}
+                      data-testid={`photo-map-marker-${sign.id}`}
+                      transform={`translate(${p.x}, ${p.y})`}
+                      {...signDragProps}
+                      onPointerDown={(e) => {
+                        onSelectSign?.(sign.id);
+                        signDragProps.onPointerDown?.(e);
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectSign?.(sign.id);
+                      }}
+                    >
+                      <ellipse cx={0} cy={0} rx={5 * scale} ry={2.5 * scale} fill="rgba(0,0,0,0.4)" />
                       <path
-                        d={`M 0 0 L 0 ${cardY}`}
-                        stroke="#ffffff"
-                        strokeWidth="1.8"
+                        d={`M 0 0 L ${cardX} ${cardY}`}
+                        stroke={isSelected ? '#14b8a6' : '#ffffff'}
+                        strokeWidth={isSelected ? 2.4 : 1.8}
                         strokeDasharray="3 3"
                         fill="none"
                       />
-                      <circle cx={0} cy={0} r={3} fill="#ffffff" stroke="#1b1f24" strokeWidth="1" />
-                      <g transform={`translate(0, ${cardY})`}>
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={isSelected ? 5 : 3.5}
+                        fill={isSelected ? '#14b8a6' : '#ffffff'}
+                        stroke="#0f172a"
+                        strokeWidth="1.5"
+                      />
+                      <g transform={`translate(${cardX}, ${cardY}) scale(${cardScale})`}>
                         <rect
                           x={-28 * scale}
                           y={-28 * scale}
@@ -2593,8 +2700,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                           height={56 * scale}
                           rx={8 * scale}
                           fill="#ffffff"
-                          stroke="#1b1f24"
-                          strokeWidth="2"
+                          stroke={isSelected ? '#14b8a6' : '#0f172a'}
+                          strokeWidth={isSelected ? 3 : 2}
                         />
                         <image
                           href={sign.photoUrl}
@@ -2604,6 +2711,28 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                           height={50 * scale}
                           preserveAspectRatio="xMidYMid slice"
                         />
+                        {/* Number badge to distinguish photos and co-located stacks */}
+                        <g transform={`translate(${22 * scale}, ${-22 * scale})`}>
+                          <circle
+                            cx={0}
+                            cy={0}
+                            r={9 * scale}
+                            fill={isSelected ? '#14b8a6' : '#0f172a'}
+                            stroke="#ffffff"
+                            strokeWidth="1.5"
+                          />
+                          <text
+                            x={0}
+                            y={3.5 * scale}
+                            textAnchor="middle"
+                            fill={isSelected ? '#0f172a' : '#ffffff'}
+                            fontSize={9.5 * scale}
+                            fontWeight="800"
+                            fontFamily="sans-serif"
+                          >
+                            {photoNum}
+                          </text>
+                        </g>
                       </g>
                     </g>
                   );
@@ -3183,18 +3312,18 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                       strokeWidth="2"
                     />
                     <circle cx={0} cy={-26 * scale} r={4.5 * scale} fill="#ffffff" />
-                    {/* Stop name pill badge */}
-                    {desc.label && (
+                    {/* Stop name pill badge (1 or 2 lines) */}
+                    {desc.lines.length > 0 && (
                       <g
                         ref={(el) => {
                           if (el) stopLabelGroupRefs.current.set(desc.id, el);
                           else stopLabelGroupRefs.current.delete(desc.id);
                         }}
-                        transform={`translate(${labelDx}, ${-48 * scale})`}
+                        transform={`translate(${labelDx}, ${desc.pillOffsetY * scale})`}
                       >
                         <rect
                           x={-(desc.pillWidth / 2)}
-                          y={-11}
+                          y={-(desc.pillHeight / 2) - 1}
                           width={desc.pillWidth}
                           height={desc.pillHeight}
                           rx={10}
@@ -3204,14 +3333,26 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                         />
                         <text
                           x={0}
-                          y={3}
                           textAnchor="middle"
                           fill="#ffffff"
                           fontSize={10.5}
                           fontWeight="700"
                           fontFamily="sans-serif"
                         >
-                          {desc.label}
+                          {desc.lines.length === 1 ? (
+                            <tspan x={0} y={3}>
+                              {desc.lines[0]}
+                            </tspan>
+                          ) : (
+                            <>
+                              <tspan x={0} y={-3}>
+                                {desc.lines[0]}
+                              </tspan>
+                              <tspan x={0} dy={13}>
+                                {desc.lines[1]}
+                              </tspan>
+                            </>
+                          )}
                         </text>
                       </g>
                     )}

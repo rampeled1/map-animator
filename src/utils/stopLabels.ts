@@ -6,8 +6,10 @@ export interface StopLabelDescriptor {
   lat: number;
   pinColor: string;
   label: string;
+  lines: string[];
   pillWidth: number;
   pillHeight: number;
+  pillOffsetY: number;
 }
 
 export interface FrameBounds {
@@ -28,8 +30,42 @@ export function isValidStopCoord(stop: Pick<RouteStop, 'lng' | 'lat'>): boolean 
 }
 
 /**
- * Builds visual descriptors (pin color, label text, pill dimensions) for all valid canonical stops,
- * matching the editor's existing Start / Intermediate Stop / Destination styling.
+ * Wraps long stop labels into at most two balanced lines when exceeding `maxCharsPerLine`.
+ * Short labels remain on a single line.
+ */
+export function wrapStopLabelLines(text: string, maxCharsPerLine: number = 22): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxCharsPerLine) return [trimmed];
+
+  const mid = Math.floor(trimmed.length / 2);
+  let bestSpaceIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === ' ') {
+      const dist = Math.abs(i - mid);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSpaceIdx = i;
+      }
+    }
+  }
+
+  if (bestSpaceIdx > 0 && bestSpaceIdx < trimmed.length - 1) {
+    const line1 = trimmed.slice(0, bestSpaceIdx).trim();
+    const line2 = trimmed.slice(bestSpaceIdx + 1).trim();
+    if (line1 && line2) {
+      return [line1, line2];
+    }
+  }
+
+  // Fallback for unbroken strings with no spaces
+  return [trimmed.slice(0, mid), trimmed.slice(mid)];
+}
+
+/**
+ * Builds visual descriptors (pin color, label text, wrapped lines, pill dimensions)
+ * for all valid canonical stops, matching the editor's existing Start / Intermediate Stop / Destination styling.
  */
 export function buildStopLabelDescriptors(stops: RouteStop[] = []): StopLabelDescriptor[] {
   const validStops = stops.filter(isValidStopCoord);
@@ -43,15 +79,22 @@ export function buildStopLabelDescriptors(stops: RouteStop[] = []): StopLabelDes
         : stop.customLabel ||
           stop.placeName ||
           (isStart ? 'Start' : isDest ? 'Destination' : `Stop ${idx + 1}`);
-    const pillWidth = rawLabel ? rawLabel.length * 6.5 + 16 : 0;
+    const lines = wrapStopLabelLines(rawLabel);
+    const maxLineLen = lines.length > 0 ? Math.max(...lines.map((l) => l.length)) : 0;
+    const pillWidth = maxLineLen > 0 ? maxLineLen * 6.5 + 16 : 0;
+    const isTwoLines = lines.length >= 2;
+    const pillHeight = isTwoLines ? 34 : 20;
+    const pillOffsetY = isTwoLines ? -55 : -48;
     return {
       id: stop.id,
       lng: stop.lng,
       lat: stop.lat,
       pinColor,
       label: rawLabel,
+      lines,
       pillWidth,
-      pillHeight: 20,
+      pillHeight,
+      pillOffsetY,
     };
   });
 }
@@ -119,11 +162,11 @@ export function drawStopPinAndLabelOnCanvas(
   ctx.fill();
 
   // Stop name pill badge
-  if (desc.label) {
+  if (desc.lines.length > 0) {
     const dx = computeClampedLabelOffsetX(anchorX, desc.pillWidth, frame);
-    const pillY = -48 * scale;
+    const pillY = desc.pillOffsetY * scale;
     const x = dx - desc.pillWidth / 2;
-    const y = pillY - 11;
+    const y = pillY - desc.pillHeight / 2 - 1;
     const w = desc.pillWidth;
     const h = desc.pillHeight;
     const r = 10;
@@ -140,7 +183,12 @@ export function drawStopPinAndLabelOnCanvas(
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(desc.label, dx, pillY + 3);
+    if (desc.lines.length === 1) {
+      ctx.fillText(desc.lines[0], dx, pillY + 3);
+    } else {
+      ctx.fillText(desc.lines[0], dx, pillY - 3);
+      ctx.fillText(desc.lines[1], dx, pillY + 10);
+    }
   }
 
   ctx.restore();

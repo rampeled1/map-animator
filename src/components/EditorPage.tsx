@@ -137,6 +137,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   onImportGPX,
 }) => {
   const [currentStep, setCurrentStep] = useState<StepId>('route');
+  const [selectedPhotoSignId, setSelectedPhotoSignId] = useState<string | null>(null);
   const [activeFreeDrawSegment, setActiveFreeDrawSegment] = useState<{
     fromStopId: string;
     toStopId: string;
@@ -1443,6 +1444,17 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     }
     onUpdateProject((prev) => {
       const canonical = prev.routes?.[0];
+      const isSameGeometry =
+        canonical &&
+        canonical.calculatedGeometry &&
+        canonical.calculatedGeometry.length === updated.points.length &&
+        (updated.points.length === 0 ||
+          (canonical.calculatedGeometry[0]?.lng === updated.points[0]?.lng &&
+            canonical.calculatedGeometry[0]?.lat === updated.points[0]?.lat &&
+            canonical.calculatedGeometry[canonical.calculatedGeometry.length - 1]?.lng ===
+              updated.points[updated.points.length - 1]?.lng &&
+            canonical.calculatedGeometry[canonical.calculatedGeometry.length - 1]?.lat ===
+              updated.points[updated.points.length - 1]?.lat));
       const updatedRoute: CanonicalRoute = {
         id: updated.id || canonical?.id || `route-${Date.now()}`,
         name: updated.name || canonical?.name || 'Main Journey',
@@ -1453,7 +1465,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         symbolScale: updated.symbolScale,
         startOffsetSec: updated.startOffsetSec,
         basePaceSecPerKm: canonical?.basePaceSecPerKm,
-        status: skipUndo ? (canonical?.status || 'idle') : 'stale',
+        status: skipUndo || isSameGeometry ? (canonical?.status || 'idle') : 'stale',
         stops: canonical?.stops ? [...canonical.stops] : [],
         segments: canonical?.segments ? [...canonical.segments] : [],
         calculatedGeometry: [...updated.points],
@@ -1756,6 +1768,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
   // Video render handlers (independent export clock & offscreen MapViewer; never mutates editor playback or camera)
   const cleanupExportSession = () => {
+    exportPreparingRef.current = false;
     exportRecorderRef.current = null;
     setIsRendering(false);
     setExportConfig(null);
@@ -1802,9 +1815,19 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     setIsRendering(true);
   };
 
-  const handleExportMapReady = () => {
+  const exportPreparingRef = useRef<boolean>(false);
+
+  const handleExportMapReady = async () => {
     const sessionId = exportSessionIdRef.current;
-    if (!exportConfig || !exportStageRef.current || exportRecorderRef.current) return;
+    if (
+      !exportConfig ||
+      !exportStageRef.current ||
+      exportRecorderRef.current ||
+      exportPreparingRef.current
+    ) {
+      return;
+    }
+    exportPreparingRef.current = true;
 
     const scenesSnapshot = project.scenes;
     const cfg = exportConfig;
@@ -1815,6 +1838,46 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       exportRouteSnapshot.segments.length > 0
         ? precomputeProjectTimeline(exportRouteSnapshot, scenesSnapshot, cfg.fps)
         : null;
+
+    try {
+      const initialRouteProgress = resolveSceneRouteDistanceProgress(
+        cfg.initialSceneIndex,
+        0,
+        exportPrecomputedTimeline,
+        scenesSnapshot
+      );
+      exportMapViewerRef.current?.updatePlaybackFrame({
+        progress: initialRouteProgress,
+        currentTime: 0,
+        dtSec: 0,
+        rafTime: performance.now(),
+        isPlaying: false,
+        isQuickPreview: false,
+        isSeek: true,
+      });
+      setRenderStatus('Loading sharp map tiles & terrain...');
+      await exportMapViewerRef.current?.waitForExportReady?.(15000);
+    } catch (err) {
+      exportPreparingRef.current = false;
+      if (exportSessionIdRef.current !== sessionId || !isMountedRef.current) return;
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Map tiles could not finish loading for sharp video export.';
+      exportErrorNotifIdRef.current = notify.error(`Export aborted: ${msg}`);
+      cleanupExportSession();
+      return;
+    }
+
+    exportPreparingRef.current = false;
+    if (
+      exportSessionIdRef.current !== sessionId ||
+      !isMountedRef.current ||
+      !exportStageRef.current ||
+      exportRecorderRef.current
+    ) {
+      return;
+    }
 
     const exportRoutePts =
       exportRouteSnapshot?.calculatedGeometry && exportRouteSnapshot.calculatedGeometry.length > 0
@@ -2440,6 +2503,8 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             onUpdateSign={handleUpdateSign}
             onDeleteSign={handleDeleteSign}
             onReorderSigns={handleReorderSigns}
+            selectedSignId={selectedPhotoSignId}
+            onSelectSign={setSelectedPhotoSignId}
             onNext={() => setCurrentStep('overlays')}
           />
         )}
@@ -3162,6 +3227,8 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             onAddPoint={handleAddPoint}
             onAddSign={handleAddSign}
             onUpdateSign={handleUpdateSign}
+            selectedSignId={selectedPhotoSignId}
+            onSelectSign={setSelectedPhotoSignId}
             onMapCameraChange={handleMapCameraChange}
             onStartInteraction={beginTrackingInteraction}
             onMoveInteraction={notifyInteractionMoved}

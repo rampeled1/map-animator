@@ -33,6 +33,7 @@ interface SignsEditorPanelProps {
   onUpdateSign: (sign: MapSign) => void;
   onDeleteSign: (id: string) => void;
   onReorderSigns?: (signs: MapSign[]) => void;
+  selectedSignId?: string | null;
   onSelectSign?: (id: string) => void;
   onNext?: () => void;
 }
@@ -56,6 +57,8 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
   onUpdateSign,
   onDeleteSign,
   onReorderSigns,
+  selectedSignId = null,
+  onSelectSign,
   onNext,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -349,10 +352,18 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
             No signs or photos placed yet. Click on the map or use the buttons above to place signs.
           </div>
         ) : (
-          signs.map((sign, index) => (
+          signs.map((sign, index) => {
+            const photoNumber =
+              sign.style === 'photo'
+                ? signs.slice(0, index + 1).filter((s) => s.style === 'photo').length
+                : null;
+            const isSelected = selectedSignId === sign.id;
+            return (
             <div
               key={sign.id}
+              data-testid={`sign-item-${sign.id}`}
               draggable
+              onClick={() => onSelectSign?.(sign.id)}
               onDragStart={() => setDraggedIdx(index)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={() => {
@@ -365,9 +376,11 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                 setDraggedIdx(null);
               }}
               onDragEnd={() => setDraggedIdx(null)}
-              className={`p-2.5 rounded-lg border bg-[var(--panel-2)] space-y-2 transition-opacity ${
+              className={`p-2.5 rounded-lg border bg-[var(--panel-2)] space-y-2 transition-all cursor-pointer ${
                 draggedIdx === index
                   ? 'opacity-50 border-[var(--accent)]'
+                  : isSelected
+                  ? 'border-teal-400 ring-2 ring-teal-400/50'
                   : 'border-[var(--border)]'
               }`}
             >
@@ -392,6 +405,11 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                     </button>
                   </div>
                   <GripVertical className="w-3.5 h-3.5 text-[var(--muted)] shrink-0 cursor-grab" />
+                  {photoNumber !== null && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/50 text-teal-300 text-[10px] font-bold shrink-0">
+                      #{photoNumber}
+                    </span>
+                  )}
                   <input
                     type="text"
                     value={sign.text}
@@ -493,7 +511,8 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                 </select>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 

@@ -559,6 +559,7 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
 
   const handleStopQueryChange = async (stopId: string, value: string) => {
     isUserTypingRef.current = true;
+    onPreviewDestination?.(null);
     const next = stopsRef.current.map((s) =>
       s.id === stopId ? { ...s, query: value, selectedPlace: null } : s
     );
@@ -624,6 +625,13 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   const handleRemoveStop = (stopId: string) => {
     const current = stopsRef.current;
     if (current.length <= 2) return;
+    if (
+      activeFreeDrawSegment &&
+      (activeFreeDrawSegment.fromStopId === stopId || activeFreeDrawSegment.toStopId === stopId)
+    ) {
+      onSetActiveFreeDrawSegment?.(null);
+    }
+    onPreviewDestination?.(null);
     const next = current.filter((s) => s.id !== stopId);
     stopsRef.current = next;
     setStops(next);

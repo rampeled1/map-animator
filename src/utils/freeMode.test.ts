@@ -10,6 +10,7 @@ import {
 import {
   buildStopLabelDescriptors,
   computeClampedLabelOffsetX,
+  wrapStopLabelLines,
 } from './stopLabels.ts';
 import {
   preserveSegmentSettings,
@@ -479,5 +480,25 @@ describe('Stop Labels — Descriptors & Frame Boundary Clamping', () => {
     assert.ok(1910 + rightDx + pillWidth / 2 <= 1920 - 8);
     // Centered (anchorX = 960 -> no shift needed)
     assert.equal(computeClampedLabelOffsetX(960, pillWidth, frame), 0);
+  });
+
+  it('keeps short stop labels on 1 line and wraps long stop labels into 2 balanced lines', () => {
+    const shortLines = wrapStopLabelLines('Baku, Azerbaijan');
+    assert.deepEqual(shortLines, ['Baku, Azerbaijan']);
+
+    const longName = 'Heydar Aliyev International Airport (GYD)';
+    const longLines = wrapStopLabelLines(longName);
+    assert.equal(longLines.length, 2);
+    assert.equal(longLines.join(' '), longName);
+
+    const descs = buildStopLabelDescriptors([
+      { id: 's1', placeName: 'Baku', customLabel: 'Baku', showLabel: true, lng: 49.86, lat: 40.4 },
+      { id: 's2', placeName: longName, customLabel: longName, showLabel: true, lng: 50.05, lat: 40.46 },
+    ]);
+    assert.equal(descs[0].lines.length, 1);
+    assert.equal(descs[0].pillHeight, 20);
+    assert.equal(descs[1].lines.length, 2);
+    assert.equal(descs[1].pillHeight, 34);
+    assert.ok(descs[1].pillWidth < longName.length * 6.5 + 16, '2-line pill must be narrower than 1-line pill');
   });
 });
