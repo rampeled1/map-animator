@@ -40,6 +40,7 @@ export interface RouteSegment {
   toStopId: string;
   transportType: CanonicalTransportType;
   routingProfile?: 'driving' | 'cycling' | 'foot' | 'direct';
+  creationMode?: 'auto' | 'free';
   shapingPoints: ShapingPoint[];
   use3dSymbol: boolean;
   color?: string;

@@ -1,5 +1,7 @@
-import type { RoutePoint } from '../types/index.ts';
+import type { CanonicalRoute, RoutePoint } from '../types/index.ts';
+import { calculateTrackStats } from './gpxParser.ts';
 import { isPlaneTransportMode, buildPlaneSegmentPoints } from './planeRouteMode.ts';
+import { chaikinSmooth } from './routeSmoothing.ts';
 
 export type SnapProfile = 'off' | 'driving' | 'cycling' | 'walking';
 
@@ -365,15 +367,195 @@ export interface JourneyCalculationResult {
   segmentGeometries: RoutePoint[][];
 }
 
+export interface SegmentCalculationConfig {
+  transportType?: string;
+  creationMode?: 'auto' | 'free';
+  shapingPoints?: { lng: number; lat: number; ele?: number }[];
+}
+
 /**
- * Builds a complete multi-stop route automatically based on selected transport mode,
+ * Builds smooth, densified geometry for a Free Mode segment from `[start, ...shapingPoints, end]`.
+ * Guarantees `start` and `end` remain locked to their exact coordinates,
+ * and applies flight altitude arc when `transportType` is an Airplane/Air mode.
+ */
+export function buildFreeModeSegmentPoints(
+  start: { lng: number; lat: number; ele?: number },
+  end: { lng: number; lat: number; ele?: number },
+  shapingPoints: { lng: number; lat: number; ele?: number }[] = [],
+  transportType: string = 'car'
+): RoutePoint[] {
+  const isPlane = isPlaneTransportMode(transportType);
+
+  let rawPoints: RoutePoint[];
+  if (shapingPoints.length === 0) {
+    if (isPlane) {
+      rawPoints = [
+        { lng: start.lng, lat: start.lat, ele: 0 },
+        ...buildPlaneSegmentPoints(start, end),
+      ];
+    } else {
+      rawPoints = densifyRoadCoordinates([start, end], 100);
+    }
+  } else {
+    const controlPts: RoutePoint[] = [
+      { lng: start.lng, lat: start.lat, sharpCorner: true },
+      ...shapingPoints.map((p) => ({ lng: p.lng, lat: p.lat })),
+      { lng: end.lng, lat: end.lat, sharpCorner: true },
+    ];
+    const smoothed = chaikinSmooth(controlPts, 2);
+    rawPoints = densifyRoadCoordinates(smoothed, 100);
+  }
+
+  // Deduplicate and lock exact start/end coordinates
+  const deduped: RoutePoint[] = [];
+  for (const pt of rawPoints) {
+    appendPointDeduplicated(deduped, { lng: pt.lng, lat: pt.lat, ele: pt.ele ?? 0 });
+  }
+  if (deduped.length === 0) {
+    deduped.push({ lng: start.lng, lat: start.lat, ele: 0 });
+  } else {
+    deduped[0] = { lng: start.lng, lat: start.lat, ele: 0 };
+  }
+  const lastIdx = deduped.length - 1;
+  if (
+    lastIdx === 0 ||
+    Math.abs(deduped[lastIdx].lng - end.lng) >= 1e-7 ||
+    Math.abs(deduped[lastIdx].lat - end.lat) >= 1e-7
+  ) {
+    deduped.push({ lng: end.lng, lat: end.lat, ele: 0 });
+  } else {
+    deduped[lastIdx] = { lng: end.lng, lat: end.lat, ele: 0 };
+  }
+
+  if (isPlane && deduped.length >= 2) {
+    let totalDist = 0;
+    const cumDists: number[] = [0];
+    for (let i = 1; i < deduped.length; i++) {
+      totalDist += haversineDistanceM(deduped[i - 1], deduped[i]);
+      cumDists.push(totalDist);
+    }
+    return deduped.map((pt, i) => {
+      const t = totalDist > 0 ? cumDists[i] / totalDist : i / (deduped.length - 1);
+      return {
+        lng: pt.lng,
+        lat: pt.lat,
+        ele: i === 0 || i === deduped.length - 1 ? 0 : Math.round(Math.sin(t * Math.PI) * 8500),
+      };
+    });
+  }
+
+  return deduped.map((pt) => ({ lng: pt.lng, lat: pt.lat, ele: 0 }));
+}
+
+/**
+ * Concatenates isolated per-segment geometries into a single continuous route geometry,
+ * deduplicating shared stop coordinates at segment boundaries.
+ */
+export function concatenateSegmentGeometries(segmentGeometries: RoutePoint[][]): RoutePoint[] {
+  const allPoints: RoutePoint[] = [];
+  for (const seg of segmentGeometries) {
+    for (const pt of seg) {
+      appendPointDeduplicated(allPoints, pt);
+    }
+  }
+  return allPoints;
+}
+
+/**
+ * Synchronously finalizes all Free Mode segments on a CanonicalRoute,
+ * computes per-segment distanceMeters and total journey stats (without double-counting shared stops),
+ * and reports whether all segments are ready (`allReady`) or if any Auto segments still need calculation.
+ */
+export function finalizeCanonicalFreeModeSegments(canonical: CanonicalRoute): {
+  route: CanonicalRoute;
+  allReady: boolean;
+  hasMissingAutoSegments: boolean;
+} {
+  const stopsById = new Map((canonical.stops || []).map((s) => [s.id, s]));
+  let hasMissingAutoSegments = false;
+
+  const nextSegments = (canonical.segments || []).map((seg) => {
+    const fromStop = stopsById.get(seg.fromStopId);
+    const toStop = stopsById.get(seg.toStopId);
+    const hasValidEndpoints =
+      fromStop &&
+      toStop &&
+      !Number.isNaN(fromStop.lng) &&
+      !Number.isNaN(fromStop.lat) &&
+      !Number.isNaN(toStop.lng) &&
+      !Number.isNaN(toStop.lat) &&
+      (fromStop.lng !== 0 || fromStop.lat !== 0) &&
+      (toStop.lng !== 0 || toStop.lat !== 0);
+
+    if (seg.creationMode === 'free' && hasValidEndpoints && fromStop && toStop) {
+      const segPts = buildFreeModeSegmentPoints(
+        fromStop,
+        toStop,
+        seg.shapingPoints || [],
+        seg.transportType
+      );
+      const segStats = calculateTrackStats(segPts);
+      return {
+        ...seg,
+        geometry: segPts,
+        distanceMeters: Math.round(segStats.distanceKm * 1000),
+        status: 'calculated' as const,
+      };
+    }
+
+    if (!Array.isArray(seg.geometry) || seg.geometry.length < 2) {
+      if (seg.creationMode !== 'free') {
+        hasMissingAutoSegments = true;
+      }
+      return seg;
+    }
+
+    const segStats = calculateTrackStats(seg.geometry);
+    return {
+      ...seg,
+      distanceMeters: seg.distanceMeters ?? Math.round(segStats.distanceKm * 1000),
+    };
+  });
+
+  const allReady =
+    nextSegments.length > 0 &&
+    nextSegments.every((s) => Array.isArray(s.geometry) && s.geometry.length >= 2);
+  const validGeoms = nextSegments
+    .filter((s) => Array.isArray(s.geometry) && s.geometry.length >= 2)
+    .map((s) => s.geometry);
+  const mergedGeom = concatenateSegmentGeometries(validGeoms);
+  const stats =
+    mergedGeom.length >= 2
+      ? calculateTrackStats(mergedGeom)
+      : { distanceKm: 0, elevationGainM: 0, elevationLossM: 0 };
+
+  return {
+    route: {
+      ...canonical,
+      status: allReady ? 'calculated' : 'stale',
+      segments: nextSegments,
+      calculatedGeometry: allReady
+        ? mergedGeom
+        : (mergedGeom.length >= 2 ? mergedGeom : canonical.calculatedGeometry),
+      stats,
+    },
+    allReady,
+    hasMissingAutoSegments,
+  };
+}
+
+/**
+ * Builds a complete multi-stop route automatically based on selected transport mode
+ * and per-segment creation mode (`auto` vs `free`),
  * returning both the complete journey points and isolated per-segment geometries.
- * Follow Roads (OSRM) applies exclusively to: 'car', 'walking', 'bike'.
- * Free Mode (Direct / Arc Geometry) applies to: 'train', 'boat', 'plane'.
+ * Follow Roads (OSRM) applies to 'car', 'walking', 'bike' in 'auto' mode.
+ * Automatic Direct/Arc applies to 'train', 'boat', 'plane' in 'auto' mode.
+ * Free Mode (`creationMode === 'free'`) uses manual shapingPoints for any transport.
  */
 export async function buildJourneyWithSegments(
   stops: { lng: number; lat: number }[],
-  transportMode: string | string[] = 'car'
+  transportMode: string | string[] = 'car',
+  segmentConfigs?: SegmentCalculationConfig[]
 ): Promise<JourneyCalculationResult> {
   if (stops.length === 0) return { points: [], segmentGeometries: [] };
   if (stops.length === 1) {
@@ -388,7 +570,25 @@ export async function buildJourneyWithSegments(
   for (let i = 0; i < stops.length - 1; i++) {
     const start = stops[i];
     const end = stops[i + 1];
-    const mode = (Array.isArray(transportMode) ? transportMode[i] || transportMode[0] : transportMode) || 'car';
+    const segConfig = segmentConfigs?.[i];
+    const mode =
+      segConfig?.transportType ||
+      (Array.isArray(transportMode) ? transportMode[i] || transportMode[0] : transportMode) ||
+      'car';
+
+    if (segConfig?.creationMode === 'free') {
+      const segPts = buildFreeModeSegmentPoints(
+        start,
+        end,
+        segConfig.shapingPoints || [],
+        mode
+      );
+      for (const pt of segPts) {
+        appendPointDeduplicated(allPoints, pt);
+      }
+      segmentGeometries.push(segPts);
+      continue;
+    }
 
     const isPlane = isPlaneTransportMode(mode);
     const isBoat = ['boat', 'sailboat', 'cruiseship', 'ferry', 'tallship', 'trimaran', 'kayak', 'raft', 'surf'].includes(mode);

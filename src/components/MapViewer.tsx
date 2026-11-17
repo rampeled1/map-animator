@@ -2,6 +2,11 @@ import React, { useEffect, useLayoutEffect, useImperativeHandle, useRef, useStat
 import maplibregl from 'maplibre-gl';
 import { Route, MapSign, CameraBlock, StepId, OverlayConfig, TransportType, CameraModePreset, AspectRatioOption, DestinationPreview, CanonicalRoute } from '../types';
 import { buildMapStyle } from '../utils/mapStyleBuilder';
+import { simplifyPolyline } from '../utils/routeSmoothing';
+import {
+  buildStopLabelDescriptors,
+  computeClampedLabelOffsetX,
+} from '../utils/stopLabels';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { ThreeMapLayer } from '../utils/threeMapLayer';
 import { ModelKind3D } from '../utils/vehicle3DManager';
@@ -118,6 +123,12 @@ export interface MapViewerProps {
   onCancelInteraction?: () => void;
   isExport?: boolean;
   onExportReady?: () => void;
+  activeFreeDrawSegment?: { fromStopId: string; toStopId: string; tool: 'click' | 'freehand' } | null;
+  onFreeDrawAddPoint?: (fromStopId: string, toStopId: string, point: { lng: number; lat: number }) => void;
+  onFreeDrawReplacePoints?: (fromStopId: string, toStopId: string, points: { lng: number; lat: number }[]) => void;
+  onFreeDrawUpdatePoint?: (fromStopId: string, toStopId: string, pointId: string, lng: number, lat: number) => void;
+  onFreeDrawInsertPoint?: (fromStopId: string, toStopId: string, afterIndex: number, point: { lng: number; lat: number }) => void;
+  onFreeDrawDeletePoint?: (fromStopId: string, toStopId: string, pointId: string) => void;
 }
 
 interface SearchPlace {
@@ -500,6 +511,12 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   onCancelInteraction,
   isExport = false,
   onExportReady,
+  activeFreeDrawSegment = null,
+  onFreeDrawAddPoint,
+  onFreeDrawReplacePoints,
+  onFreeDrawUpdatePoint,
+  onFreeDrawInsertPoint,
+  onFreeDrawDeletePoint,
 }, ref) => {
   const workspaceRef = useRef<HTMLDivElement>(null);
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -655,6 +672,38 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   heightKmRef.current = heightKm;
   const orbitDirectionRef = useRef(orbitDirection);
   orbitDirectionRef.current = orbitDirection;
+
+  const stopMarkerRefs = useRef<Map<string, SVGGElement>>(new Map());
+  const stopLabelGroupRefs = useRef<Map<string, SVGGElement>>(new Map());
+
+  const applyImperativeStopMarkers = (map: maplibregl.Map) => {
+    if (isExportRef.current) return;
+    const descriptors = buildStopLabelDescriptors(canonicalRouteRef.current?.stops || []);
+    const frame = frameRef.current;
+    const scale = scaleRef.current || 1;
+
+    for (const desc of descriptors) {
+      const markerEl = stopMarkerRefs.current.get(desc.id);
+      if (!markerEl) continue;
+      if (getCameraClipW(map, desc.lng, desc.lat, 0) <= 0.05) {
+        markerEl.style.display = 'none';
+        continue;
+      }
+      const p = map.project([desc.lng, desc.lat]);
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+        markerEl.style.display = 'none';
+        continue;
+      }
+      markerEl.style.display = '';
+      markerEl.setAttribute('transform', `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`);
+
+      const labelEl = stopLabelGroupRefs.current.get(desc.id);
+      if (labelEl && desc.label) {
+        const dx = computeClampedLabelOffsetX(p.x, desc.pillWidth, frame);
+        labelEl.setAttribute('transform', `translate(${dx.toFixed(1)}, ${(-48 * scale).toFixed(1)})`);
+      }
+    }
+  };
 
   const applyImperativePhotoFrame = (map: maplibregl.Map, localTimeSec: number) => {
     const group = svgActivePhotoGroupRef.current;
@@ -1070,6 +1119,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
         if (svgTipGroupRef.current) svgTipGroupRef.current.style.display = 'none';
       }
 
+      applyImperativeStopMarkers(map);
+
       if (params.currentTime !== undefined) {
         applyImperativePhotoFrame(map, params.currentTime);
       }
@@ -1079,6 +1130,28 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   const [viewSize, setViewSize] = useState({ w: 0, h: 0 });
   const [, setRenderTick] = useState(0);
   const [draggingPoint, setDraggingPoint] = useState<{ routeId: string; index: number } | null>(null);
+  const [draggingShapingPoint, setDraggingShapingPoint] = useState<{
+    fromStopId: string;
+    toStopId: string;
+    pointId: string;
+  } | null>(null);
+  const [freehandPreviewPts, setFreehandPreviewPts] = useState<{ lng: number; lat: number }[]>([]);
+  const freehandStrokeRef = useRef<{
+    active: boolean;
+    fromStopId: string;
+    toStopId: string;
+    points: { lng: number; lat: number }[];
+    lastScreenX: number;
+    lastScreenY: number;
+  } | null>(null);
+  const activeFreeDrawSegmentRef = useRef(activeFreeDrawSegment);
+  activeFreeDrawSegmentRef.current = activeFreeDrawSegment;
+  const onFreeDrawAddPointRef = useRef(onFreeDrawAddPoint);
+  onFreeDrawAddPointRef.current = onFreeDrawAddPoint;
+  const onFreeDrawReplacePointsRef = useRef(onFreeDrawReplacePoints);
+  onFreeDrawReplacePointsRef.current = onFreeDrawReplacePoints;
+  const onFreeDrawUpdatePointRef = useRef(onFreeDrawUpdatePoint);
+  onFreeDrawUpdatePointRef.current = onFreeDrawUpdatePoint;
   const [draggingStopId, setDraggingStopId] = useState<string | null>(null);
   const [draggingTitle, setDraggingTitle] = useState(false);
   const [draggingSignId, setDraggingSignId] = useState<string | null>(null);
@@ -1216,8 +1289,20 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
         didDragRef.current = false;
         return;
       }
-      if (currentStepRef.current === 'route' && onAddPointRef.current) {
-        onAddPointRef.current({ lng: e.lngLat.lng, lat: e.lngLat.lat });
+      if (currentStepRef.current === 'route') {
+        const activeDraw = activeFreeDrawSegmentRef.current;
+        if (activeDraw && activeDraw.tool === 'click' && onFreeDrawAddPointRef.current) {
+          onFreeDrawAddPointRef.current(activeDraw.fromStopId, activeDraw.toStopId, {
+            lng: e.lngLat.lng,
+            lat: e.lngLat.lat,
+          });
+          return;
+        }
+        const hasCanonicalStops =
+          canonicalRouteRef.current?.stops && canonicalRouteRef.current.stops.length >= 2;
+        if (!hasCanonicalStops && onAddPointRef.current) {
+          onAddPointRef.current({ lng: e.lngLat.lng, lat: e.lngLat.lat });
+        }
       } else if (currentStepRef.current === 'signs' && onAddSignRef.current) {
         onAddSignRef.current({
           id: `sign-${Date.now()}`,
@@ -1913,7 +1998,16 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
 
   const performPointerMove = (pointerId: number, clientX: number, clientY: number) => {
     if (!map || !workspaceRef.current) return;
-    if (!draggingPoint && !draggingSignId && !draggingStopId && !draggingTitle) return;
+    if (
+      !draggingPoint &&
+      !draggingShapingPoint &&
+      !freehandStrokeRef.current?.active &&
+      !draggingSignId &&
+      !draggingStopId &&
+      !draggingTitle
+    ) {
+      return;
+    }
 
     // Verify pointer identity matches the active drag
     if (activePointerIdRef.current === null || pointerId !== activePointerIdRef.current) {
@@ -1930,7 +2024,24 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     const y = clientY - rect.top;
     const lngLat = map.unproject([x, y]);
 
-    if (draggingPoint) {
+    if (freehandStrokeRef.current?.active) {
+      const stroke = freehandStrokeRef.current;
+      const distPx = Math.hypot(x - stroke.lastScreenX, y - stroke.lastScreenY);
+      if (distPx >= 6) {
+        stroke.lastScreenX = x;
+        stroke.lastScreenY = y;
+        stroke.points.push({ lng: lngLat.lng, lat: lngLat.lat });
+        setFreehandPreviewPts([...stroke.points]);
+      }
+    } else if (draggingShapingPoint) {
+      onFreeDrawUpdatePointRef.current?.(
+        draggingShapingPoint.fromStopId,
+        draggingShapingPoint.toStopId,
+        draggingShapingPoint.pointId,
+        lngLat.lng,
+        lngLat.lat
+      );
+    } else if (draggingPoint) {
       const route = routesRef.current.find((r) => r.id === draggingPoint.routeId);
       if (!route) return;
       const updatedPts = [...route.points];
@@ -1996,10 +2107,33 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
 
     const wasDragging =
       draggingPoint !== null ||
+      draggingShapingPoint !== null ||
+      Boolean(freehandStrokeRef.current?.active) ||
       draggingSignId !== null ||
       draggingStopId !== null ||
       draggingTitle;
     const hadMoved = didDragRef.current;
+    if (freehandStrokeRef.current?.active) {
+      const stroke = freehandStrokeRef.current;
+      freehandStrokeRef.current = null;
+      setFreehandPreviewPts([]);
+      map?.dragPan.enable();
+      if (stroke.points.length >= 2 && map) {
+        const center = map.getCenter();
+        const zoom = map.getZoom();
+        const metersPerPixel =
+          (156543.03392 * Math.cos((center.lat * Math.PI) / 180)) / Math.pow(2, zoom);
+        const toleranceMeters = Math.max(5, Math.min(250, metersPerPixel * 4));
+        const simplified = simplifyPolyline(stroke.points, toleranceMeters);
+        onFreeDrawReplacePointsRef.current?.(stroke.fromStopId, stroke.toStopId, simplified);
+      } else if (stroke.points.length === 1) {
+        onFreeDrawAddPointRef.current?.(stroke.fromStopId, stroke.toStopId, stroke.points[0]);
+      }
+    }
+    if (draggingShapingPoint) {
+      setDraggingShapingPoint(null);
+      map?.dragPan.enable();
+    }
     if (draggingPoint) {
       const route = routesRef.current.find((r) => r.id === draggingPoint.routeId);
       if (route && hadMoved) {
@@ -2046,7 +2180,20 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     hasPointerCaptureRef.current = false;
     activePointerIdRef.current = null;
 
-    const wasDragging = draggingPoint !== null || draggingSignId !== null;
+    const wasDragging =
+      draggingPoint !== null ||
+      draggingShapingPoint !== null ||
+      Boolean(freehandStrokeRef.current?.active) ||
+      draggingSignId !== null;
+    if (freehandStrokeRef.current?.active) {
+      freehandStrokeRef.current = null;
+      setFreehandPreviewPts([]);
+      map?.dragPan.enable();
+    }
+    if (draggingShapingPoint) {
+      setDraggingShapingPoint(null);
+      map?.dragPan.enable();
+    }
     if (draggingPoint) {
       setDraggingPoint(null);
       map?.dragPan.enable();
@@ -2067,6 +2214,34 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   performPointerUpRef.current = performPointerUp;
   const performPointerCancelRef = useRef(performPointerCancel);
   performPointerCancelRef.current = performPointerCancel;
+
+  const handleWorkspacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      e.button !== 0 ||
+      currentStep !== 'route' ||
+      !activeFreeDrawSegment ||
+      activeFreeDrawSegment.tool !== 'freehand' ||
+      !map ||
+      !workspaceRef.current
+    ) {
+      return;
+    }
+    if (activePointerIdRef.current !== null) return;
+    const rect = workspaceRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const lngLat = map.unproject([x, y]);
+    freehandStrokeRef.current = {
+      active: true,
+      fromStopId: activeFreeDrawSegment.fromStopId,
+      toStopId: activeFreeDrawSegment.toStopId,
+      points: [{ lng: lngLat.lng, lat: lngLat.lat }],
+      lastScreenX: x,
+      lastScreenY: y,
+    };
+    setFreehandPreviewPts([{ lng: lngLat.lng, lat: lngLat.lat }]);
+    startDragInteraction(e.pointerId);
+  };
 
   const handleWorkspacePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!hasPointerCaptureRef.current) return;
@@ -2133,6 +2308,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
       ref={workspaceRef}
       className={`workspace${currentStep === 'route' ? ' is-drawing' : ''}`}
       style={{ width: '100%', height: '100%' }}
+      onPointerDown={handleWorkspacePointerDown}
       onPointerMove={handleWorkspacePointerMove}
       onPointerUp={handleWorkspacePointerUp}
       onPointerCancel={handleWorkspacePointerCancel}
@@ -2814,55 +2990,216 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
             </text>
           )}
 
-          {/* Route Handles & Canonical Journey Stop Markers in Route Step */}
-          {!isQuickPreviewActive && currentStep === 'route' && map && (() => {
-            const validCanonicalStops = (canonicalRoute?.stops || []).filter(
-              (s) => !isNaN(s.lng) && !isNaN(s.lat) && (s.lng !== 0 || s.lat !== 0)
+          {/* Live Freehand Stroke Preview */}
+          {!isQuickPreviewActive && currentStep === 'route' && map && freehandPreviewPts.length >= 2 && (() => {
+            const d = freehandPreviewPts
+              .map((pt, i) => {
+                const p = map.project([pt.lng, pt.lat]);
+                return `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+              })
+              .join(' ');
+            return (
+              <path
+                d={d}
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth={3}
+                strokeDasharray="6 4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{ pointerEvents: 'none' }}
+              />
             );
+          })()}
 
-            // If canonical journey stops exist, render clean interactive stop pins (B02, B06, B09)
-            if (validCanonicalStops.length > 0) {
-              return validCanonicalStops.map((stop, idx) => {
-                const p = map.project([stop.lng, stop.lat]);
-                const isStart = idx === 0;
-                const isDest = idx === validCanonicalStops.length - 1;
-                const pinColor = isStart ? '#10b981' : isDest ? '#f97316' : '#0284c7';
-                const stopLabel = stop.customLabel || stop.placeName || (isStart ? 'Start' : isDest ? 'Destination' : `Stop ${idx + 1}`);
+          {/* Free Mode Editable Shaping Points & Line Insertion Hit Targets */}
+          {!isQuickPreviewActive && currentStep === 'route' && map && canonicalRoute?.segments && (() => {
+            const stopsById = new Map((canonicalRoute.stops || []).map((s) => [s.id, s]));
+            return canonicalRoute.segments
+              .filter((seg) => seg.creationMode === 'free')
+              .map((seg) => {
+                const fromStop = stopsById.get(seg.fromStopId);
+                const toStop = stopsById.get(seg.toStopId);
+                if (
+                  !fromStop ||
+                  !toStop ||
+                  isNaN(fromStop.lng) ||
+                  isNaN(fromStop.lat) ||
+                  isNaN(toStop.lng) ||
+                  isNaN(toStop.lat)
+                ) {
+                  return null;
+                }
+                const shaping = seg.shapingPoints || [];
+                const controlChain = [fromStop, ...shaping, toStop];
+                const isThisActive =
+                  activeFreeDrawSegment?.fromStopId === seg.fromStopId &&
+                  activeFreeDrawSegment?.toStopId === seg.toStopId;
+
+                // Control polygon path for click-to-insert (uses rendered geometry if available, else controlChain)
+                const hitPts =
+                  seg.geometry && seg.geometry.length >= 2 ? seg.geometry : controlChain;
+                const hitD = hitPts
+                  .map((pt, i) => {
+                    const p = map.project([pt.lng, pt.lat]);
+                    return `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+                  })
+                  .join(' ');
+
+                return (
+                  <g key={`free-seg-${seg.id}`}>
+                    {/* Wide invisible hit target on the Free Mode segment line to insert a shaping point */}
+                    <path
+                      d={hitD}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                      style={{ pointerEvents: isThisActive && activeFreeDrawSegment?.tool === 'freehand' ? 'none' : 'stroke', cursor: 'copy' }}
+                      onClick={(e) => {
+                        if (!workspaceRef.current || !onFreeDrawInsertPoint) return;
+                        e.stopPropagation();
+                        const rect = workspaceRef.current.getBoundingClientRect();
+                        const clickX = e.clientX - rect.left;
+                        const clickY = e.clientY - rect.top;
+                        const lngLat = map.unproject([clickX, clickY]);
+                        // Find closest interval [i, i+1] in controlChain [fromStop, ...shaping, toStop]
+                        let bestAfterIdx = 0;
+                        let bestDistSq = Infinity;
+                        for (let i = 0; i < controlChain.length - 1; i++) {
+                          const a = map.project([controlChain[i].lng, controlChain[i].lat]);
+                          const b = map.project([controlChain[i + 1].lng, controlChain[i + 1].lat]);
+                          const dx = b.x - a.x;
+                          const dy = b.y - a.y;
+                          const lenSq = dx * dx + dy * dy || 1;
+                          const t = Math.max(0, Math.min(1, ((clickX - a.x) * dx + (clickY - a.y) * dy) / lenSq));
+                          const projX = a.x + t * dx;
+                          const projY = a.y + t * dy;
+                          const distSq = (clickX - projX) ** 2 + (clickY - projY) ** 2;
+                          if (distSq < bestDistSq) {
+                            bestDistSq = distSq;
+                            bestAfterIdx = i; // insert into shapingPoints at index `bestAfterIdx`
+                          }
+                        }
+                        onFreeDrawInsertPoint(seg.fromStopId, seg.toStopId, bestAfterIdx, {
+                          lng: lngLat.lng,
+                          lat: lngLat.lat,
+                        });
+                      }}
+                    />
+
+                    {/* Draggable intermediate shaping point handles (start/end stops remain locked) */}
+                    {shaping.map((pt) => {
+                      const p = map.project([pt.lng, pt.lat]);
+                      return (
+                        <g
+                          key={pt.id}
+                          data-testid={`shaping-point-${pt.id}`}
+                          transform={`translate(${p.x}, ${p.y})`}
+                          style={{ pointerEvents: 'all', cursor: 'grab' }}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            if (activePointerIdRef.current !== null) return;
+                            setDraggingShapingPoint({
+                              fromStopId: seg.fromStopId,
+                              toStopId: seg.toStopId,
+                              pointId: pt.id,
+                            });
+                            startDragInteraction(e.pointerId);
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onFreeDrawDeletePoint?.(seg.fromStopId, seg.toStopId, pt.id);
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onFreeDrawDeletePoint?.(seg.fromStopId, seg.toStopId, pt.id);
+                          }}
+                        >
+                          <circle
+                            cx={0}
+                            cy={0}
+                            r={isThisActive ? 6 : 5}
+                            fill="#38bdf8"
+                            stroke="#ffffff"
+                            strokeWidth={2}
+                          />
+                        </g>
+                      );
+                    })}
+                  </g>
+                );
+              });
+          })()}
+
+          {/* Canonical Journey Stop Markers & Labels (visible across Route Editor, Quick Preview, Full Preview, Playback, and Scrubbing; Export draws synchronously on Canvas) */}
+          {!isExport && map && (() => {
+            const descriptors = buildStopLabelDescriptors(canonicalRoute?.stops || []);
+            const canDragStops = !isQuickPreviewActive && currentStep === 'route';
+
+            if (descriptors.length > 0) {
+              return descriptors.map((desc) => {
+                if (getCameraClipW(map, desc.lng, desc.lat, 0) <= 0.05) {
+                  return null;
+                }
+                const p = map.project([desc.lng, desc.lat]);
+                if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+                  return null;
+                }
+                const labelDx = computeClampedLabelOffsetX(p.x, desc.pillWidth, frame);
 
                 return (
                   <g
-                    key={stop.id}
-                    data-testid={`canonical-stop-${stop.id}`}
-                    transform={`translate(${p.x}, ${p.y})`}
-                    style={{ pointerEvents: 'all', cursor: 'grab' }}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      if (activePointerIdRef.current !== null) return;
-                      setDraggingStopId(stop.id);
-                      startDragInteraction(e.pointerId);
+                    key={desc.id}
+                    ref={(el) => {
+                      if (el) stopMarkerRefs.current.set(desc.id, el);
+                      else stopMarkerRefs.current.delete(desc.id);
                     }}
+                    data-testid={`canonical-stop-${desc.id}`}
+                    transform={`translate(${p.x}, ${p.y})`}
+                    style={{
+                      pointerEvents: canDragStops ? 'all' : 'none',
+                      cursor: canDragStops ? 'grab' : 'default',
+                    }}
+                    onPointerDown={
+                      canDragStops
+                        ? (e) => {
+                            e.stopPropagation();
+                            if (activePointerIdRef.current !== null) return;
+                            setDraggingStopId(desc.id);
+                            startDragInteraction(e.pointerId);
+                          }
+                        : undefined
+                    }
                   >
                     {/* Ground drop shadow */}
                     <ellipse cx={0} cy={0} rx={10 * scale} ry={4 * scale} fill="rgba(0,0,0,0.35)" />
                     {/* Pin shape */}
                     <path
                       d="M0 0 C -3 -8, -14 -16, -14 -26 C -14 -35, -8 -41, 0 -41 C 8 -41, 14 -35, 14 -26 C 14 -16, 3 -8, 0 0 Z"
-                      fill={pinColor}
+                      fill={desc.pinColor}
                       stroke="#ffffff"
                       strokeWidth="2"
                     />
                     <circle cx={0} cy={-26 * scale} r={4.5 * scale} fill="#ffffff" />
                     {/* Stop name pill badge */}
-                    {stopLabel && (
-                      <g transform={`translate(0, ${-48 * scale})`}>
+                    {desc.label && (
+                      <g
+                        ref={(el) => {
+                          if (el) stopLabelGroupRefs.current.set(desc.id, el);
+                          else stopLabelGroupRefs.current.delete(desc.id);
+                        }}
+                        transform={`translate(${labelDx}, ${-48 * scale})`}
+                      >
                         <rect
-                          x={-((stopLabel.length * 6.5 + 16) / 2)}
+                          x={-(desc.pillWidth / 2)}
                           y={-11}
-                          width={stopLabel.length * 6.5 + 16}
-                          height={20}
+                          width={desc.pillWidth}
+                          height={desc.pillHeight}
                           rx={10}
                           fill="#0f172ae6"
-                          stroke={pinColor}
+                          stroke={desc.pinColor}
                           strokeWidth="1.2"
                         />
                         <text
@@ -2874,7 +3211,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                           fontWeight="700"
                           fontFamily="sans-serif"
                         >
-                          {stopLabel}
+                          {desc.label}
                         </text>
                       </g>
                     )}
@@ -2882,6 +3219,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 );
               });
             }
+
+            if (!canDragStops) return null;
 
             // Fallback for manual or GPX imported routes without canonical stops:
             // Render only start, end, and explicit pauses/sharp corners (never hundreds of internal points) (B06)

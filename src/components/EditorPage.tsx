@@ -16,6 +16,7 @@ import {
   CanonicalRoute,
   Scene,
   QuickPreviewState,
+  ShapingPoint,
 } from '../types';
 import { CatmullRom3DPath } from '../utils/catmullRom3DPath';
 import { getAdaptedCanonicalRoute } from '../utils/routeAdapter';
@@ -49,7 +50,18 @@ import {
   MobileSheetSnap,
 } from '../utils/useResponsiveLayout';
 import { Play, Pause, HelpCircle, Download, PanelLeftClose, PanelLeftOpen, RotateCcw } from 'lucide-react';
-import { SnapProfile, getRoadRoute } from '../utils/roadRouter';
+import {
+  SnapProfile,
+  getRoadRoute,
+  buildFreeModeSegmentPoints,
+  buildJourneyWithSegments,
+  concatenateSegmentGeometries,
+  finalizeCanonicalFreeModeSegments,
+} from '../utils/roadRouter';
+import {
+  buildStopLabelDescriptors,
+  drawStopPinAndLabelOnCanvas,
+} from '../utils/stopLabels';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
 import {
@@ -125,6 +137,17 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   onImportGPX,
 }) => {
   const [currentStep, setCurrentStep] = useState<StepId>('route');
+  const [activeFreeDrawSegment, setActiveFreeDrawSegment] = useState<{
+    fromStopId: string;
+    toStopId: string;
+    tool: 'click' | 'freehand';
+  } | null>(null);
+
+  useEffect(() => {
+    if (currentStep !== 'route' && activeFreeDrawSegment !== null) {
+      void finalizeFreeModeDrawing();
+    }
+  }, [currentStep, activeFreeDrawSegment]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const mapViewerRef = useRef<MapViewerHandle | null>(null);
@@ -567,8 +590,19 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     setQuickPreviewState('playing');
   };
 
-  const startQuickPreview = () => {
-    if (totalPreviewDistanceKm <= 0) {
+  const startQuickPreview = async () => {
+    let effectiveDistanceKm = totalPreviewDistanceKm;
+    const currentCanonical = projectRef.current.routes?.[0];
+    if (
+      activeFreeDrawSegment !== null ||
+      (currentCanonical?.segments?.some((s) => s.creationMode === 'free' && s.status !== 'calculated'))
+    ) {
+      const finalized = await finalizeFreeModeDrawing();
+      if (finalized?.stats?.distanceKm && finalized.stats.distanceKm > 0) {
+        effectiveDistanceKm = finalized.stats.distanceKm;
+      }
+    }
+    if (effectiveDistanceKm <= 0) {
       setQuickPreviewState('finished');
       setQuickPreviewProgress(1);
       previewProgressRef.current = 1;
@@ -997,12 +1031,18 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
   const handleUpdateCanonicalRoute = (updatedCanonical: CanonicalRoute, isCalculationResult?: boolean): boolean => {
     if (isCalculationResult) {
-      let committedRoute = updatedCanonical;
+      let committedRoute: CanonicalRoute =
+        updatedCanonical.calculatedGeometry && updatedCanonical.calculatedGeometry.length >= 2
+          ? {
+              ...updatedCanonical,
+              stats: calculateTrackStats(updatedCanonical.calculatedGeometry),
+            }
+          : updatedCanonical;
       let committedScenes = projectRef.current.scenes;
 
-      if (updatedCanonical.status === 'calculated') {
+      if (committedRoute.status === 'calculated') {
         const timingResult = applyTotalDurationCalculatedRouteTiming({
-          nextRoute: updatedCanonical,
+          nextRoute: committedRoute,
           scenes: projectRef.current.scenes,
           fps: resolveProjectFps(projectRef.current.fps),
         });
@@ -1014,6 +1054,13 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         committedScenes = timingResult.scenes;
         lastCalculatedRouteRef.current = committedRoute;
       }
+
+      projectRef.current = {
+        ...projectRef.current,
+        updatedAt: Date.now(),
+        routes: [committedRoute],
+        scenes: committedRoute.status === 'calculated' ? committedScenes : projectRef.current.scenes,
+      };
 
       onUpdateProject((prev) => {
         const newGeom = committedRoute.calculatedGeometry || [];
@@ -1068,13 +1115,17 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       pushUndoSnapshot();
       onUpdateProject((prev) => {
         const canonical = prev.routes?.[0];
+        const nextGeom =
+          updatedCanonical.calculatedGeometry && updatedCanonical.calculatedGeometry.length > 0
+            ? updatedCanonical.calculatedGeometry
+            : (canonical?.calculatedGeometry || []);
         const staleCanonical: CanonicalRoute = {
           ...updatedCanonical,
           status: 'stale',
-          calculatedGeometry:
-            updatedCanonical.calculatedGeometry && updatedCanonical.calculatedGeometry.length > 0
-              ? updatedCanonical.calculatedGeometry
-              : (canonical?.calculatedGeometry || []),
+          calculatedGeometry: nextGeom,
+          stats:
+            updatedCanonical.stats ||
+            (nextGeom.length >= 2 ? calculateTrackStats(nextGeom) : canonical?.stats),
         };
         return {
           ...prev,
@@ -1084,6 +1135,247 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       });
       return true;
     }
+  };
+
+  const applyFreeModeShapingPoints = (
+    fromStopId: string,
+    toStopId: string,
+    transformFn: (prevPoints: ShapingPoint[]) => ShapingPoint[],
+    skipUndo: boolean = false
+  ) => {
+    const latestCanonical = projectRef.current.routes?.[0];
+    if (!latestCanonical) return;
+    const targetSeg = latestCanonical.segments.find(
+      (s) => s.fromStopId === fromStopId && s.toStopId === toStopId
+    );
+    if (!targetSeg) return;
+
+    const fromStop = latestCanonical.stops?.find((s) => s.id === fromStopId);
+    const toStop = latestCanonical.stops?.find((s) => s.id === toStopId);
+    const hasValidEndpoints =
+      fromStop &&
+      toStop &&
+      !isNaN(fromStop.lng) &&
+      !isNaN(fromStop.lat) &&
+      !isNaN(toStop.lng) &&
+      !isNaN(toStop.lat) &&
+      (fromStop.lng !== 0 || fromStop.lat !== 0) &&
+      (toStop.lng !== 0 || toStop.lat !== 0);
+
+    invalidateRouteAndStopPreview();
+    if (!skipUndo) {
+      pushUndoSnapshot();
+    }
+
+    const nextShapingPoints = transformFn(targetSeg.shapingPoints || []);
+    const nextSegGeometry =
+      hasValidEndpoints && fromStop && toStop
+        ? buildFreeModeSegmentPoints(
+            fromStop,
+            toStop,
+            nextShapingPoints,
+            targetSeg.transportType
+          )
+        : targetSeg.geometry;
+    const nextSegDistM =
+      hasValidEndpoints && nextSegGeometry.length >= 2
+        ? Math.round(calculateTrackStats(nextSegGeometry).distanceKm * 1000)
+        : targetSeg.distanceMeters;
+
+    const nextSegments = latestCanonical.segments.map((s) =>
+      s.fromStopId === fromStopId && s.toStopId === toStopId
+        ? {
+            ...s,
+            creationMode: 'free' as const,
+            shapingPoints: nextShapingPoints,
+            geometry: nextSegGeometry,
+            distanceMeters: nextSegDistM,
+            status: hasValidEndpoints ? ('calculated' as const) : ('stale' as const),
+          }
+        : s
+    );
+
+    const finalized = finalizeCanonicalFreeModeSegments({
+      ...latestCanonical,
+      segments: nextSegments,
+    });
+
+    if (finalized.allReady) {
+      handleUpdateCanonicalRoute(finalized.route, true);
+    } else {
+      onUpdateProject((prev) => {
+        const canonical = prev.routes?.[0];
+        if (!canonical) return prev;
+        return {
+          ...prev,
+          updatedAt: Date.now(),
+          routes: [finalized.route],
+        };
+      });
+    }
+  };
+
+  const finalizeFreeModeDrawing = async (): Promise<CanonicalRoute | undefined> => {
+    setActiveFreeDrawSegment(null);
+    const latestCanonical = projectRef.current.routes?.[0];
+    if (!latestCanonical) return undefined;
+
+    const syncResult = finalizeCanonicalFreeModeSegments(latestCanonical);
+    if (syncResult.allReady) {
+      handleUpdateCanonicalRoute(syncResult.route, true);
+      return syncResult.route;
+    }
+
+    // If any Auto segment still lacks geometry and all stops are valid, calculate missing Auto segments alongside Free Mode segments
+    const stops = latestCanonical.stops || [];
+    const allStopsValid =
+      stops.length >= 2 &&
+      stops.every(
+        (s) =>
+          !Number.isNaN(s.lng) &&
+          !Number.isNaN(s.lat) &&
+          (s.lng !== 0 || s.lat !== 0)
+      );
+
+    if (syncResult.hasMissingAutoSegments && allStopsValid) {
+      try {
+        const segmentTransports = syncResult.route.segments.map((s) => s.transportType);
+        const segmentConfigs = syncResult.route.segments.map((s) => ({
+          transportType: s.transportType,
+          creationMode: s.creationMode || 'auto',
+          shapingPoints: s.shapingPoints || [],
+        }));
+        const journeyRes = await buildJourneyWithSegments(
+          stops,
+          segmentTransports,
+          segmentConfigs
+        );
+        if (journeyRes.points.length >= 2) {
+          const completedSegments = syncResult.route.segments.map((s, idx) => {
+            const segGeom = journeyRes.segmentGeometries[idx] || s.geometry;
+            const segDistM =
+              segGeom.length >= 2
+                ? Math.round(calculateTrackStats(segGeom).distanceKm * 1000)
+                : s.distanceMeters;
+            return {
+              ...s,
+              geometry: segGeom,
+              distanceMeters: segDistM,
+              status: 'calculated' as const,
+            };
+          });
+          const mergedGeom = concatenateSegmentGeometries(
+            completedSegments.map((s) => s.geometry)
+          );
+          const completedRoute: CanonicalRoute = {
+            ...syncResult.route,
+            status: 'calculated',
+            segments: completedSegments,
+            calculatedGeometry: mergedGeom,
+            stats: calculateTrackStats(mergedGeom),
+          };
+          handleUpdateCanonicalRoute(completedRoute, true);
+          return completedRoute;
+        }
+      } catch {
+        // Fall through to partial update below
+      }
+    }
+
+    onUpdateProject((prev) => {
+      const canonical = prev.routes?.[0];
+      if (!canonical) return prev;
+      return {
+        ...prev,
+        updatedAt: Date.now(),
+        routes: [syncResult.route],
+      };
+    });
+    return syncResult.route;
+  };
+
+  const handleFreeDrawAddPoint = (
+    fromStopId: string,
+    toStopId: string,
+    point: { lng: number; lat: number }
+  ) => {
+    applyFreeModeShapingPoints(fromStopId, toStopId, (prev) => [
+      ...prev,
+      {
+        id: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        lng: point.lng,
+        lat: point.lat,
+      },
+    ]);
+  };
+
+  const handleFreeDrawReplacePoints = (
+    fromStopId: string,
+    toStopId: string,
+    points: { lng: number; lat: number }[]
+  ) => {
+    applyFreeModeShapingPoints(fromStopId, toStopId, () =>
+      points.map((p, idx) => ({
+        id: `sp-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+        lng: p.lng,
+        lat: p.lat,
+      }))
+    );
+  };
+
+  const handleFreeDrawUpdatePoint = (
+    fromStopId: string,
+    toStopId: string,
+    pointId: string,
+    lng: number,
+    lat: number
+  ) => {
+    applyFreeModeShapingPoints(
+      fromStopId,
+      toStopId,
+      (prev) => prev.map((p) => (p.id === pointId ? { ...p, lng, lat } : p)),
+      true
+    );
+  };
+
+  const handleFreeDrawInsertPoint = (
+    fromStopId: string,
+    toStopId: string,
+    afterIndex: number,
+    point: { lng: number; lat: number }
+  ) => {
+    applyFreeModeShapingPoints(fromStopId, toStopId, (prev) => {
+      const insertAt = Math.max(0, Math.min(prev.length, afterIndex));
+      return [
+        ...prev.slice(0, insertAt),
+        {
+          id: `sp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          lng: point.lng,
+          lat: point.lat,
+        },
+        ...prev.slice(insertAt),
+      ];
+    });
+  };
+
+  const handleFreeDrawDeletePoint = (
+    fromStopId: string,
+    toStopId: string,
+    pointId: string
+  ) => {
+    applyFreeModeShapingPoints(fromStopId, toStopId, (prev) =>
+      prev.filter((p) => p.id !== pointId)
+    );
+  };
+
+  const handleUndoFreeSegmentPoint = (fromStopId: string, toStopId: string) => {
+    applyFreeModeShapingPoints(fromStopId, toStopId, (prev) =>
+      prev.length > 0 ? prev.slice(0, -1) : prev
+    );
+  };
+
+  const handleClearFreeSegmentPoints = (fromStopId: string, toStopId: string) => {
+    applyFreeModeShapingPoints(fromStopId, toStopId, () => []);
   };
 
   const handleUpdateSegmentSpeed = (
@@ -1469,9 +1761,23 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     setExportConfig(null);
   };
 
-  const handleStartRender = () => {
+  const handleStartRender = async () => {
     if (!isMountedRef.current || isRendering) return;
-    if (projectRoutes.every((r) => r.points.length === 0)) return;
+    if (
+      activeFreeDrawSegment !== null ||
+      projectRef.current.routes?.[0]?.segments?.some(
+        (s) => s.creationMode === 'free' && s.status !== 'calculated'
+      )
+    ) {
+      await finalizeFreeModeDrawing();
+    }
+    const latestRoutes = projectRef.current.routes || [];
+    if (
+      projectRoutes.every((r) => r.points.length === 0) &&
+      latestRoutes.every((r) => (r.calculatedGeometry?.length || 0) === 0)
+    ) {
+      return;
+    }
 
     const multiScene = renderAllScenes && project.scenes.length > 1;
     const initialSceneIdx = multiScene ? 0 : activeSceneIndex;
@@ -1579,6 +1885,18 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         },
         onDrawOverlay: (ctx, width, height, elapsedSec) => {
           if (exportSessionIdRef.current !== sessionId) return;
+          const expFrame = { x: 0, y: 0, width, height };
+          const expScale = Math.min(width, height) / 1080 || 1;
+          const stopDescriptors = buildStopLabelDescriptors(
+            projectRef.current.routes?.[0]?.stops || []
+          );
+          for (const desc of stopDescriptors) {
+            const pt = exportMapViewerRef.current?.getProjectedPoint?.(desc.lng, desc.lat);
+            if (pt) {
+              drawStopPinAndLabelOnCanvas(ctx, desc, pt.x, pt.y, expScale, expFrame);
+            }
+          }
+
           const resolved = resolveExportSceneAtTime(
             scenesSnapshot,
             elapsedSec,
@@ -1594,8 +1912,8 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           if (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
 
           const expScene = scenesSnapshot[resolved.sceneIndex];
-          const frame = { x: 0, y: 0, width, height };
-          const scale = Math.min(width, height) / 1080 || 1;
+          const frame = expFrame;
+          const scale = expScale;
           const anchorPos =
             exportMapViewerRef.current?.getProjectedPoint?.(sign.lng, sign.lat) ?? null;
 
@@ -1772,6 +2090,11 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           onSetDuration={handleSetDuration}
           cameraPreset={cameraPreset}
           onSetCameraPreset={handleSetCameraPreset}
+          activeFreeDrawSegment={activeFreeDrawSegment}
+          onSetActiveFreeDrawSegment={setActiveFreeDrawSegment}
+          onFinalizeFreeSegment={finalizeFreeModeDrawing}
+          onUndoFreeSegmentPoint={handleUndoFreeSegmentPoint}
+          onClearFreeSegmentPoints={handleClearFreeSegmentPoints}
         />
       )}
 
@@ -2844,6 +3167,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             onMoveInteraction={notifyInteractionMoved}
             onEndInteraction={endTrackingInteraction}
             onCancelInteraction={cancelTrackingInteraction}
+            activeFreeDrawSegment={activeFreeDrawSegment}
+            onFreeDrawAddPoint={handleFreeDrawAddPoint}
+            onFreeDrawReplacePoints={handleFreeDrawReplacePoints}
+            onFreeDrawUpdatePoint={handleFreeDrawUpdatePoint}
+            onFreeDrawInsertPoint={handleFreeDrawInsertPoint}
+            onFreeDrawDeletePoint={handleFreeDrawDeletePoint}
           />
         </main>
       </div>

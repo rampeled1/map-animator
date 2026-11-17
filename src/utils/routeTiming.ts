@@ -1852,6 +1852,11 @@ export function preserveSegmentSettings(
         transportType,
         routingProfile:
           prev.routingProfile || getRoutingProfileForTransport(transportType),
+        creationMode: seg.creationMode ?? prev.creationMode,
+        shapingPoints:
+          seg.shapingPoints && seg.shapingPoints.length > 0
+            ? seg.shapingPoints
+            : (prev.shapingPoints || []),
         speedMultiplier: clampSpeedMultiplier(prev.speedMultiplier),
         geometry: seg.geometry.length > 0 ? seg.geometry : prev.geometry,
       });
@@ -1922,6 +1927,63 @@ export function updateSegmentTransportByEndpointPair(
             ...seg,
             transportType,
             routingProfile,
+            status: 'stale',
+            speedMultiplier: clampSpeedMultiplier(seg.speedMultiplier),
+          }
+        : seg
+    ),
+  };
+}
+
+/**
+ * Updates creationMode ('auto' | 'free') on the single segment matching
+ * (fromStopId, toStopId), preserving transportType, routingProfile, shapingPoints,
+ * segment ID, and speedMultiplier.
+ */
+export function updateSegmentCreationModeByEndpointPair(
+  segments: RouteSegment[],
+  fromStopId: string,
+  toStopId: string,
+  creationMode: 'auto' | 'free'
+): PreserveSegmentSettingsResult {
+  if (!fromStopId || !toStopId) {
+    return {
+      ok: false,
+      reason: 'Segment endpoint IDs are required to update creation mode.',
+    };
+  }
+
+  const matchingIndices: number[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    if (
+      segments[i].fromStopId === fromStopId &&
+      segments[i].toStopId === toStopId
+    ) {
+      matchingIndices.push(i);
+    }
+  }
+
+  if (matchingIndices.length === 0) {
+    return {
+      ok: false,
+      reason: `Segment (${fromStopId} -> ${toStopId}) was not found.`,
+    };
+  }
+  if (matchingIndices.length > 1) {
+    return {
+      ok: false,
+      reason: `Ambiguous duplicate endpoint pair (${fromStopId} -> ${toStopId}).`,
+    };
+  }
+
+  const targetIdx = matchingIndices[0];
+  return {
+    ok: true,
+    segments: segments.map((seg, idx) =>
+      idx === targetIdx
+        ? {
+            ...seg,
+            creationMode,
             status: 'stale',
             speedMultiplier: clampSpeedMultiplier(seg.speedMultiplier),
           }

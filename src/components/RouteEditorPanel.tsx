@@ -5,7 +5,11 @@ import {
   PlaceSuggestion,
   searchPlaceSuggestions,
   buildJourneyWithSegments,
+  buildFreeModeSegmentPoints,
+  concatenateSegmentGeometries,
+  finalizeCanonicalFreeModeSegments,
   JourneyCalculationResult,
+  SegmentCalculationConfig,
 } from '../utils/roadRouter';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { notify, dismissNotification } from '../utils/notificationStore';
@@ -22,6 +26,10 @@ import {
   Navigation,
   Loader2,
   AlertTriangle,
+  Pencil,
+  Undo2,
+  Trash2,
+  Check,
 } from 'lucide-react';
 
 import {
@@ -35,6 +43,7 @@ import {
   formatDurationDisplay,
   preserveSegmentSettings,
   updateSegmentTransportByEndpointPair,
+  updateSegmentCreationModeByEndpointPair,
 } from '../utils/routeTiming';
 
 interface RouteEditorPanelProps {
@@ -75,6 +84,11 @@ interface RouteEditorPanelProps {
   onSetDuration?: (duration: number, preset?: DurationPreset) => void;
   cameraPreset?: CameraModePreset;
   onSetCameraPreset?: (preset: CameraModePreset) => void;
+  activeFreeDrawSegment?: { fromStopId: string; toStopId: string; tool: 'click' | 'freehand' } | null;
+  onSetActiveFreeDrawSegment?: (seg: { fromStopId: string; toStopId: string; tool: 'click' | 'freehand' } | null) => void;
+  onFinalizeFreeSegment?: () => void;
+  onUndoFreeSegmentPoint?: (fromStopId: string, toStopId: string) => void;
+  onClearFreeSegmentPoints?: (fromStopId: string, toStopId: string) => void;
 }
 
 interface JourneyStop {
@@ -140,6 +154,11 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   onSetDuration,
   cameraPreset = 'whole_tour',
   onSetCameraPreset,
+  activeFreeDrawSegment,
+  onSetActiveFreeDrawSegment,
+  onFinalizeFreeSegment,
+  onUndoFreeSegmentPoint,
+  onClearFreeSegmentPoints,
 }) => {
   const activeRoute = routes.find((r) => r.id === activeRouteId) || routes[0];
   const [customDurationText, setCustomDurationText] = useState<string>(() =>
@@ -259,6 +278,206 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
     if (!updated.ok) {
       notify.error(updated.reason);
       return;
+    }
+
+    const targetSeg = updated.segments.find(
+      (s) => s.fromStopId === fromStopId && s.toStopId === toStopId
+    );
+    const fromStop = canonicalRoute.stops?.find((s) => s.id === fromStopId);
+    const toStop = canonicalRoute.stops?.find((s) => s.id === toStopId);
+    const hasValidEndpoints =
+      fromStop &&
+      toStop &&
+      !isNaN(fromStop.lng) &&
+      !isNaN(fromStop.lat) &&
+      !isNaN(toStop.lng) &&
+      !isNaN(toStop.lat) &&
+      (fromStop.lng !== 0 || fromStop.lat !== 0) &&
+      (toStop.lng !== 0 || toStop.lat !== 0);
+
+    if (targetSeg?.creationMode === 'free' && hasValidEndpoints && fromStop && toStop) {
+      const rebuiltSegPts = buildFreeModeSegmentPoints(
+        fromStop,
+        toStop,
+        targetSeg.shapingPoints || [],
+        tId
+      );
+      const nextSegments = updated.segments.map((s) =>
+        s.fromStopId === fromStopId && s.toStopId === toStopId
+          ? { ...s, geometry: rebuiltSegPts, status: 'calculated' as const }
+          : s
+      );
+      const allReady = nextSegments.every((s) => Array.isArray(s.geometry) && s.geometry.length >= 2);
+      if (allReady) {
+        const mergedGeom = concatenateSegmentGeometries(nextSegments.map((s) => s.geometry));
+        onUpdateCanonicalRoute(
+          {
+            ...canonicalRoute,
+            status: 'calculated',
+            segments: nextSegments,
+            calculatedGeometry: mergedGeom,
+            stats: calculateTrackStats(mergedGeom),
+          },
+          true
+        );
+        return;
+      }
+      onUpdateCanonicalRoute({
+        ...canonicalRoute,
+        status: 'stale',
+        segments: nextSegments,
+      });
+      return;
+    }
+
+    onUpdateCanonicalRoute({
+      ...canonicalRoute,
+      status: 'stale',
+      segments: updated.segments,
+    });
+  };
+
+  const handleSelectSegmentCreationModeByPair = async (
+    fromStopId: string,
+    toStopId: string,
+    mode: 'auto' | 'free'
+  ) => {
+    if (!canonicalRoute || !onUpdateCanonicalRoute) return;
+
+    const existingSegments = canonicalRoute.segments || [];
+    const skeletonSegments: RouteSegment[] = [];
+    for (let i = 0; i < stops.length - 1; i++) {
+      const fromId = stops[i].id;
+      const toId = stops[i + 1].id;
+      skeletonSegments.push({
+        id: `seg-${fromId}-${toId}`,
+        fromStopId: fromId,
+        toStopId: toId,
+        transportType: 'car',
+        routingProfile: 'driving',
+        shapingPoints: [],
+        use3dSymbol: true,
+        status: 'stale',
+        speedMultiplier: DEFAULT_SPEED_MULTIPLIER,
+        geometry: [],
+      });
+    }
+
+    const baseSegments =
+      existingSegments.length > 0 ? existingSegments : skeletonSegments;
+    const preserved = preserveSegmentSettings(baseSegments, skeletonSegments);
+    if (!preserved.ok) {
+      notify.error(preserved.reason);
+      return;
+    }
+
+    const updated = updateSegmentCreationModeByEndpointPair(
+      preserved.segments,
+      fromStopId,
+      toStopId,
+      mode
+    );
+    if (!updated.ok) {
+      notify.error(updated.reason);
+      return;
+    }
+
+    const fromStop = canonicalRoute.stops?.find((s) => s.id === fromStopId);
+    const toStop = canonicalRoute.stops?.find((s) => s.id === toStopId);
+    const hasValidEndpoints =
+      fromStop &&
+      toStop &&
+      !isNaN(fromStop.lng) &&
+      !isNaN(fromStop.lat) &&
+      !isNaN(toStop.lng) &&
+      !isNaN(toStop.lat) &&
+      (fromStop.lng !== 0 || fromStop.lat !== 0) &&
+      (toStop.lng !== 0 || toStop.lat !== 0);
+
+    if (mode === 'free') {
+      const targetSeg = updated.segments.find(
+        (s) => s.fromStopId === fromStopId && s.toStopId === toStopId
+      );
+      if (
+        targetSeg &&
+        targetSeg.shapingPoints &&
+        targetSeg.shapingPoints.length > 0 &&
+        hasValidEndpoints &&
+        fromStop &&
+        toStop
+      ) {
+        const finalized = finalizeCanonicalFreeModeSegments({
+          ...canonicalRoute,
+          segments: updated.segments,
+        });
+        if (finalized.allReady) {
+          onUpdateCanonicalRoute(finalized.route, true);
+          onSetActiveFreeDrawSegment?.({ fromStopId, toStopId, tool: 'click' });
+          return;
+        }
+        onUpdateCanonicalRoute(finalized.route);
+        onSetActiveFreeDrawSegment?.({ fromStopId, toStopId, tool: 'click' });
+        return;
+      }
+
+      onUpdateCanonicalRoute({
+        ...canonicalRoute,
+        status: 'stale',
+        segments: updated.segments,
+      });
+      onSetActiveFreeDrawSegment?.({ fromStopId, toStopId, tool: 'click' });
+      return;
+    }
+
+    // Switching from Free Mode -> Auto
+    if (
+      activeFreeDrawSegment &&
+      activeFreeDrawSegment.fromStopId === fromStopId &&
+      activeFreeDrawSegment.toStopId === toStopId
+    ) {
+      onSetActiveFreeDrawSegment?.(null);
+    }
+
+    const targetSeg = updated.segments.find(
+      (s) => s.fromStopId === fromStopId && s.toStopId === toStopId
+    );
+    if (hasValidEndpoints && fromStop && toStop && targetSeg) {
+      try {
+        setIsBuildingRoute(true);
+        const autoRes = await buildJourneyWithSegments(
+          [fromStop, toStop],
+          [targetSeg.transportType],
+          [{ transportType: targetSeg.transportType, creationMode: 'auto' }]
+        );
+        const autoSegGeom = autoRes.segmentGeometries[0] || autoRes.points;
+        if (autoSegGeom.length >= 2) {
+          const autoDistM = Math.round(calculateTrackStats(autoSegGeom).distanceKm * 1000);
+          const nextSegments = updated.segments.map((s) =>
+            s.fromStopId === fromStopId && s.toStopId === toStopId
+              ? {
+                  ...s,
+                  geometry: autoSegGeom,
+                  distanceMeters: autoDistM,
+                  status: 'calculated' as const,
+                }
+              : s
+          );
+          const finalized = finalizeCanonicalFreeModeSegments({
+            ...canonicalRoute,
+            segments: nextSegments,
+          });
+          if (finalized.allReady) {
+            onUpdateCanonicalRoute(finalized.route, true);
+            return;
+          }
+          onUpdateCanonicalRoute(finalized.route);
+          return;
+        }
+      } catch {
+        // Fall back to stale state below
+      } finally {
+        setIsBuildingRoute(false);
+      }
     }
 
     onUpdateCanonicalRoute({
@@ -416,6 +635,7 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
 
   const handleCreateJourney = async () => {
     if (!activeRoute || isBuildingRoute) return;
+    onSetActiveFreeDrawSegment?.(null);
 
     const validation = validateRouteStops(stops);
     if (!validation.valid && validation.message) {
@@ -487,9 +707,11 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
 
       const resolvedCoords = resolvedSlots as { lng: number; lat: number; name: string }[];
 
-      // Build per-segment transport array strictly by (fromStopId, toStopId)
+      // Build per-segment transport & creationMode configs strictly by (fromStopId, toStopId)
       const existingSegments = canonicalRoute?.segments || [];
       const segmentTransports: CanonicalTransportType[] = [];
+      const segmentConfigs: SegmentCalculationConfig[] = [];
+      const matchedSegments: (RouteSegment | undefined)[] = [];
       for (let i = 0; i < stops.length - 1; i++) {
         const fromId = stops[i].id;
         const toId = stops[i + 1].id;
@@ -501,17 +723,28 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
           notify.error(`Ambiguous duplicate segment (${fromId} -> ${toId}).`);
           return;
         }
-        segmentTransports.push(
-          matchingSegs[0]?.transportType ||
-            (activeRoute.transportType as CanonicalTransportType) ||
-            'car'
-        );
+        const matched = matchingSegs[0];
+        matchedSegments.push(matched);
+        const segTransport =
+          matched?.transportType ||
+          (activeRoute.transportType as CanonicalTransportType) ||
+          'car';
+        segmentTransports.push(segTransport);
+        segmentConfigs.push({
+          transportType: segTransport,
+          creationMode: matched?.creationMode || 'auto',
+          shapingPoints: matched?.shapingPoints || [],
+        });
       }
 
       let journeyResult: JourneyCalculationResult | null = null;
       let calculationSucceeded = false;
       try {
-        journeyResult = await buildJourneyWithSegments(resolvedCoords, segmentTransports);
+        journeyResult = await buildJourneyWithSegments(
+          resolvedCoords,
+          segmentTransports,
+          segmentConfigs
+        );
         calculationSucceeded = Array.isArray(journeyResult.points) && journeyResult.points.length >= 2;
       } catch {
         calculationSucceeded = false;
@@ -558,15 +791,21 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       for (let i = 0; i < canonicalStops.length - 1; i++) {
         const segTransport = segmentTransports[i];
         const segGeometry = journeyResult.segmentGeometries[i] || [];
+        const prevMatched = matchedSegments[i];
         rawCanonicalSegments.push({
           id: `seg-${Date.now()}-${i}`,
           fromStopId: canonicalStops[i].id,
           toStopId: canonicalStops[i + 1].id,
           transportType: segTransport,
           routingProfile: getRoutingProfileForTransport(segTransport),
-          shapingPoints: [],
+          creationMode: prevMatched?.creationMode,
+          shapingPoints: prevMatched?.shapingPoints || [],
           use3dSymbol: true,
           status: calculationStatus,
+          distanceMeters:
+            segGeometry.length >= 2
+              ? Math.round(calculateTrackStats(segGeometry).distanceKm * 1000)
+              : undefined,
           speedMultiplier: DEFAULT_SPEED_MULTIPLIER,
           geometry: segGeometry,
         });
@@ -744,79 +983,272 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
                 </div>
               )}
 
-              {/* Outgoing segment controls: owned by Starting point and intermediate Stops; Destination has none */}
-              {!isEnd && (() => {
-                const nextStop = stops[idx + 1];
-                const matchingSegs = (canonicalRoute?.segments || []).filter(
-                  (seg) => seg.fromStopId === stop.id && seg.toStopId === nextStop.id
-                );
-                const outgoingSeg = matchingSegs.length === 1 ? matchingSegs[0] : undefined;
-                const currentTransport: CanonicalTransportType =
-                  outgoingSeg?.transportType || 'car';
-                const isLegacyBike = isLegacyTransport(currentTransport);
+              {/* Segment controls: Start & intermediate stops control outgoing segment; Destination controls final incoming segment */}
+              {(() => {
+                const renderSegmentControls = (
+                  segFromStop: JourneyStop,
+                  segToStop: JourneyStop,
+                  segIdx: number,
+                  ariaPrefix: string,
+                  headerText?: string
+                ) => {
+                  const matchingSegs = (canonicalRoute?.segments || []).filter(
+                    (seg) => seg.fromStopId === segFromStop.id && seg.toStopId === segToStop.id
+                  );
+                  const outgoingSeg = matchingSegs.length === 1 ? matchingSegs[0] : undefined;
+                  const currentTransport: CanonicalTransportType =
+                    outgoingSeg?.transportType || 'car';
+                  const isLegacyBike = isLegacyTransport(currentTransport);
+                  const creationMode: 'auto' | 'free' =
+                    outgoingSeg?.creationMode === 'free' ? 'free' : 'auto';
+                  const isDrawingThisSegment =
+                    activeFreeDrawSegment?.fromStopId === segFromStop.id &&
+                    activeFreeDrawSegment?.toStopId === segToStop.id;
+                  const shapingCount = outgoingSeg?.shapingPoints?.length || 0;
 
-                return (
-                  <div className="mt-2 pt-2 border-t border-slate-700/60 space-y-2">
-                    {matchingSegs.length > 1 && (
-                      <div className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1">
-                        Ambiguous duplicate segment ({stop.id} → {nextStop.id})
-                      </div>
-                    )}
+                  return (
+                    <div className="mt-2 pt-2 border-t border-slate-700/60 space-y-2">
+                      {headerText && (
+                        <div className="text-[10px] font-semibold text-slate-400">
+                          {headerText}
+                        </div>
+                      )}
+                      {matchingSegs.length > 1 && (
+                        <div className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1">
+                          Ambiguous duplicate segment ({segFromStop.id} → {segToStop.id})
+                        </div>
+                      )}
 
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider shrink-0">
-                        Transport
-                      </span>
-                      <select
-                        aria-label={`Transport from ${label}`}
-                        value={currentTransport}
-                        onChange={(e) => {
-                          const tId = e.target.value as CanonicalTransportType;
-                          const meta = STANDARD_TRANSPORTS.find((t) => t.id === tId);
-                          if (!meta) return;
-                          handleSelectSegmentTransportByPair(
-                            stop.id,
-                            nextStop.id,
-                            meta.id,
-                            meta.snap
-                          );
-                        }}
-                        className="bg-[#0f172a] border border-slate-700 focus:border-teal-400 rounded-lg px-2 py-1 text-[11px] text-slate-200 flex-1 min-w-0"
-                      >
-                        {isLegacyBike && (
-                          <option value="bike" disabled>
-                            Legacy: Bike
-                          </option>
-                        )}
-                        {STANDARD_TRANSPORTS.map((tm) => (
-                          <option key={tm.id} value={tm.id}>
-                            {tm.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {isLegacyBike && (
-                      <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-200">
-                        <span>Legacy: Bike (read-only)</span>
-                        <button
-                          type="button"
-                          onClick={() =>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider shrink-0">
+                          Transport
+                        </span>
+                        <select
+                          aria-label={`Transport ${ariaPrefix}`}
+                          value={currentTransport}
+                          onChange={(e) => {
+                            const tId = e.target.value as CanonicalTransportType;
+                            const meta = STANDARD_TRANSPORTS.find((t) => t.id === tId);
+                            if (!meta) return;
                             handleSelectSegmentTransportByPair(
-                              stop.id,
-                              nextStop.id,
-                              'car',
-                              'driving'
-                            )
-                          }
-                          className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-semibold cursor-pointer"
+                              segFromStop.id,
+                              segToStop.id,
+                              meta.id,
+                              meta.snap
+                            );
+                          }}
+                          className="bg-[#0f172a] border border-slate-700 focus:border-teal-400 rounded-lg px-2 py-1 text-[11px] text-slate-200 flex-1 min-w-0"
                         >
-                          Convert to Car
-                        </button>
+                          {isLegacyBike && (
+                            <option value="bike" disabled>
+                              Legacy: Bike
+                            </option>
+                          )}
+                          {STANDARD_TRANSPORTS.map((tm) => (
+                            <option key={tm.id} value={tm.id}>
+                              {tm.label}
+                            </option>
+                          ))}
+                        </select>
                       </div>
-                    )}
-                  </div>
-                );
+
+                      {/* Creation Method Toggle: Auto vs Free Mode */}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider shrink-0">
+                          Route
+                        </span>
+                        <div className="grid grid-cols-2 gap-1 flex-1 bg-[#0f172a] p-0.5 rounded-lg border border-slate-700/80">
+                          <button
+                            type="button"
+                            data-testid={`segment-mode-auto-${segIdx}`}
+                            onClick={() =>
+                              handleSelectSegmentCreationModeByPair(
+                                segFromStop.id,
+                                segToStop.id,
+                                'auto'
+                              )
+                            }
+                            className={`px-2 py-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                              creationMode === 'auto'
+                                ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                            }`}
+                          >
+                            Auto
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`segment-mode-free-${segIdx}`}
+                            onClick={() =>
+                              handleSelectSegmentCreationModeByPair(
+                                segFromStop.id,
+                                segToStop.id,
+                                'free'
+                              )
+                            }
+                            className={`px-2 py-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                              creationMode === 'free'
+                                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                            }`}
+                          >
+                            Free Mode
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Free Mode Drawing Controls */}
+                      {creationMode === 'free' && (
+                        <div className="p-2 rounded-lg bg-[#0f172a]/90 border border-sky-500/30 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] text-sky-300 font-medium">
+                              {shapingCount === 0
+                                ? 'Draw path on map'
+                                : `${shapingCount} point${shapingCount === 1 ? '' : 's'}`}
+                            </span>
+                            <button
+                              type="button"
+                              data-testid={`segment-draw-toggle-${segIdx}`}
+                              onClick={() => {
+                                if (isDrawingThisSegment) {
+                                  if (onFinalizeFreeSegment) {
+                                    onFinalizeFreeSegment();
+                                  } else {
+                                    onSetActiveFreeDrawSegment?.(null);
+                                  }
+                                } else {
+                                  onSetActiveFreeDrawSegment?.({
+                                    fromStopId: segFromStop.id,
+                                    toStopId: segToStop.id,
+                                    tool: activeFreeDrawSegment?.tool || 'click',
+                                  });
+                                }
+                              }}
+                              className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center space-x-1 cursor-pointer transition-colors ${
+                                isDrawingThisSegment
+                                  ? 'bg-teal-500 text-slate-950 hover:bg-teal-400'
+                                  : 'bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 border border-sky-500/40'
+                              }`}
+                            >
+                              {isDrawingThisSegment ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  <span>Done</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Pencil className="w-3 h-3" />
+                                  <span>{shapingCount > 0 ? 'Edit path' : 'Draw'}</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          {isDrawingThisSegment && (
+                            <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                              <div className="grid grid-cols-2 gap-1">
+                                <button
+                                  type="button"
+                                  data-testid={`free-tool-click-${segIdx}`}
+                                  onClick={() =>
+                                    onSetActiveFreeDrawSegment?.({
+                                      fromStopId: segFromStop.id,
+                                      toStopId: segToStop.id,
+                                      tool: 'click',
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded text-[10px] font-semibold cursor-pointer ${
+                                    activeFreeDrawSegment?.tool === 'click'
+                                      ? 'bg-sky-500 text-slate-950'
+                                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                  }`}
+                                >
+                                  Click points
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`free-tool-freehand-${segIdx}`}
+                                  onClick={() =>
+                                    onSetActiveFreeDrawSegment?.({
+                                      fromStopId: segFromStop.id,
+                                      toStopId: segToStop.id,
+                                      tool: 'freehand',
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded text-[10px] font-semibold cursor-pointer ${
+                                    activeFreeDrawSegment?.tool === 'freehand'
+                                      ? 'bg-sky-500 text-slate-950'
+                                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                  }`}
+                                >
+                                  Freehand
+                                </button>
+                              </div>
+                              <div className="flex items-center justify-between gap-1 text-[10px]">
+                                <span className="text-slate-400">
+                                  {activeFreeDrawSegment?.tool === 'freehand'
+                                    ? 'Hold & drag on map'
+                                    : 'Click map to add; drag handles'}
+                                </span>
+                                <div className="flex items-center space-x-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    data-testid={`free-undo-${segIdx}`}
+                                    disabled={shapingCount === 0}
+                                    onClick={() =>
+                                      onUndoFreeSegmentPoint?.(segFromStop.id, segToStop.id)
+                                    }
+                                    title="Remove last point"
+                                    className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 cursor-pointer"
+                                  >
+                                    <Undo2 className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`free-clear-${segIdx}`}
+                                    disabled={shapingCount === 0}
+                                    onClick={() =>
+                                      onClearFreeSegmentPoints?.(segFromStop.id, segToStop.id)
+                                    }
+                                    title="Clear all drawn points"
+                                    className="p-1 rounded bg-slate-800 hover:bg-red-500/20 disabled:opacity-40 text-slate-200 hover:text-red-300 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {isLegacyBike && (
+                        <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-200">
+                          <span>Legacy: Bike (read-only)</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSelectSegmentTransportByPair(
+                                segFromStop.id,
+                                segToStop.id,
+                                'car',
+                                'driving'
+                              )
+                            }
+                            className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 font-semibold cursor-pointer"
+                          >
+                            Convert to Car
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
+
+                if (!isEnd) {
+                  return renderSegmentControls(stop, stops[idx + 1], idx, `from ${label}`);
+                }
+                return null;
               })()}
             </div>
           );
