@@ -6,7 +6,22 @@ import { simplifyPolyline } from '../utils/routeSmoothing';
 import {
   buildStopLabelDescriptors,
   computeClampedLabelOffsetX,
+  STOP_PIN_BASE_SCALE,
 } from '../utils/stopLabels';
+import {
+  clampOverlayOpacity,
+  clampOverlayScale,
+  resolveTitleFontSpec,
+  resolveTitleColor,
+  computeTitleLayout,
+  computeInfoCardLayout,
+  getHudThemeColors,
+  buildInfoCardTelemetryText,
+  getSignStyleMeta,
+  computeSignCardLayout,
+  computeMapCreditLayout,
+} from '../utils/overlayVisuals';
+import type { MapCreditConfig } from '../constants/mapCredit';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { ThreeMapLayer } from '../utils/threeMapLayer';
 import { ModelKind3D } from '../utils/vehicle3DManager';
@@ -17,6 +32,9 @@ import {
   computeRouteBounds,
   computeWholeTourFitPadding,
   buildWholeTourFramingKey,
+  computeSafeWholeTourZoom,
+  clampWholeTourZoomOffset,
+  clampFlyAlongZoom,
   shortestAngularDiff,
 } from '../utils/cameraPresetMapper';
 import { WaypointOptionsModal } from './WaypointOptionsModal';
@@ -41,6 +59,7 @@ import {
   ScenePhotoSchedule,
   evaluatePhotoPresentationAtTime,
   computePhotoLayout,
+  formatPhotoDistanceKm,
 } from '../utils/photoTimeline';
 
 export {
@@ -91,12 +110,14 @@ export interface MapViewerProps {
   followOrient?: 'north' | 'heading';
   rotateOffset?: number;
   followZoom?: number;
+  wholeTourZoomOffset?: number;
   tilt?: number;
   lookAhead?: number;
   distanceKm?: number;
   heightKm?: number;
   orbitDirection?: 'clockwise' | 'anticlockwise';
   includeMapCredit?: boolean;
+  mapCredit?: Partial<MapCreditConfig>;
   isPlaying?: boolean;
   fitRouteRequested?: Route | null;
   destinationPreview?: DestinationPreview | null;
@@ -125,6 +146,7 @@ export interface MapViewerProps {
   onEndInteraction?: () => void;
   onCancelInteraction?: () => void;
   isExport?: boolean;
+  exportPixelRatio?: number;
   onExportReady?: () => void;
   activeFreeDrawSegment?: { fromStopId: string; toStopId: string; tool: 'click' | 'freehand' } | null;
   onFreeDrawAddPoint?: (fromStopId: string, toStopId: string, point: { lng: number; lat: number }) => void;
@@ -475,7 +497,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   routes,
   signs,
   photoSchedule,
-  totalRouteDistanceKm,
+  totalRouteDistanceKm: _totalRouteDistanceKm,
   currentStep = 'route',
   currentTime,
   duration,
@@ -486,6 +508,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   followOrient = 'north',
   rotateOffset = 0,
   followZoom = 8,
+  wholeTourZoomOffset = 0,
   tilt = 0,
   lookAhead = 0.15,
   distanceKm = 2.3,
@@ -493,6 +516,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   orbitDirection = 'clockwise',
   cameraBlocks = [],
   includeMapCredit = true,
+  mapCredit,
   isPlaying,
   fitRouteRequested,
   destinationPreview,
@@ -515,6 +539,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   onEndInteraction,
   onCancelInteraction,
   isExport = false,
+  exportPixelRatio,
   onExportReady,
   activeFreeDrawSegment = null,
   onFreeDrawAddPoint,
@@ -556,6 +581,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   overlaysRef.current = overlays;
   const lastWholeTourKeyRef = useRef<string>('');
   const prevCameraPresetRef = useRef<CameraModePreset | undefined>(cameraPreset);
+  const prevFollowZoomRef = useRef<number | undefined>(followZoom);
+  const prevWholeTourZoomOffsetRef = useRef<number | undefined>(wholeTourZoomOffset);
   const wholeTourFramingRef = useRef<{
     viewW: number;
     viewH: number;
@@ -568,6 +595,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     frame: { x: 0, y: 0, width: 0, height: 0 },
   });
 
+  const wholeTourZoomOffsetRef = useRef(wholeTourZoomOffset);
+  wholeTourZoomOffsetRef.current = wholeTourZoomOffset;
+
   const applyWholeTourFraming = (
     map: maplibregl.Map,
     pts: Route['points'],
@@ -577,7 +607,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     const { viewW, viewH, aspect: framingAspect, frame: framingRect } = wholeTourFramingRef.current;
     if (viewW <= 0 || viewH <= 0 || framingRect.width <= 0 || framingRect.height <= 0) return;
 
-    const tourKey = buildWholeTourFramingKey(pts, framingAspect, framingRect);
+    const safeOffset = clampWholeTourZoomOffset(wholeTourZoomOffsetRef.current);
+    const tourKey = buildWholeTourFramingKey(pts, framingAspect, framingRect, safeOffset);
     if (!tourKey || lastWholeTourKeyRef.current === tourKey) return;
 
     const bounds = computeRouteBounds(pts);
@@ -585,8 +616,29 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
 
     lastWholeTourKeyRef.current = tourKey;
     const padding = computeWholeTourFitPadding(viewW, viewH, framingRect);
+    const targetPitch = effectivePitch !== undefined ? effectivePitch : 10;
     isProgrammaticCameraChangeRef.current = true;
     try {
+      if (safeOffset < 0) {
+        const fitCam = map.cameraForBounds(
+          [
+            [bounds.minLng, bounds.minLat],
+            [bounds.maxLng, bounds.maxLat],
+          ],
+          { padding, pitch: targetPitch, bearing: 0 }
+        );
+        if (fitCam && typeof fitCam.zoom === 'number' && fitCam.center) {
+          const targetZoom = computeSafeWholeTourZoom(fitCam.zoom, safeOffset);
+          map.easeTo({
+            center: fitCam.center,
+            zoom: targetZoom,
+            pitch: targetPitch,
+            bearing: 0,
+            duration: animate ? 250 : 0,
+          });
+          return;
+        }
+      }
       map.fitBounds(
         [
           [bounds.minLng, bounds.minLat],
@@ -594,7 +646,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
         ],
         {
           padding,
-          pitch: effectivePitch !== undefined ? effectivePitch : 10,
+          pitch: targetPitch,
           bearing: 0,
           duration: animate ? 800 : 0,
         }
@@ -636,6 +688,15 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
   const svgPhotoCardBgRef = useRef<SVGRectElement | null>(null);
   const svgPhotoClipRectRef = useRef<SVGRectElement | null>(null);
   const svgPhotoImageRef = useRef<SVGImageElement | null>(null);
+  const svgPhotoDistGroupRef = useRef<SVGGElement | null>(null);
+  const svgPhotoDistBgRef = useRef<SVGRectElement | null>(null);
+  const svgPhotoDistTextRef = useRef<SVGTextElement | null>(null);
+  const svgPhotoLabelGroupRef = useRef<SVGGElement | null>(null);
+  const svgPhotoLabelBgRef = useRef<SVGRectElement | null>(null);
+  const svgPhotoLabelTextRef = useRef<SVGTextElement | null>(null);
+  const svgSignIconGroupRef = useRef<SVGGElement | null>(null);
+  const svgSignIconBgRef = useRef<SVGRectElement | null>(null);
+  const svgSignIconTextRef = useRef<SVGTextElement | null>(null);
 
   const photoScheduleRef = useRef<ScenePhotoSchedule | null | undefined>(photoSchedule);
   photoScheduleRef.current = photoSchedule;
@@ -686,6 +747,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     const descriptors = buildStopLabelDescriptors(canonicalRouteRef.current?.stops || []);
     const frame = frameRef.current;
     const scale = scaleRef.current || 1;
+    const pinScale = scale * STOP_PIN_BASE_SCALE;
+    const labelScale = clampOverlayScale(overlaysRef.current?.stopLabelScale, 0.6, 1.6, 1.0);
+    const labelOpacity = clampOverlayOpacity(overlaysRef.current?.stopLabelOpacity, 1.0);
 
     for (const desc of descriptors) {
       const markerEl = stopMarkerRefs.current.get(desc.id);
@@ -700,15 +764,21 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
         continue;
       }
       markerEl.style.display = '';
-      markerEl.setAttribute('transform', `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`);
+      markerEl.setAttribute(
+        'transform',
+        `translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)}) scale(${pinScale})`
+      );
 
       const labelEl = stopLabelGroupRefs.current.get(desc.id);
       if (labelEl && desc.lines.length > 0) {
-        const dx = computeClampedLabelOffsetX(p.x, desc.pillWidth, frame);
+        const scaledW = desc.pillWidth * labelScale * pinScale;
+        const dx = computeClampedLabelOffsetX(p.x, scaledW, frame, 8 * scale) / pinScale;
+        const pillY = desc.pillOffsetY - (labelScale - 1) * desc.pillHeight * 0.5;
         labelEl.setAttribute(
           'transform',
-          `translate(${dx.toFixed(1)}, ${(desc.pillOffsetY * scale).toFixed(1)})`
+          `translate(${dx.toFixed(1)}, ${pillY.toFixed(1)}) scale(${labelScale})`
         );
+        labelEl.setAttribute('opacity', String(labelOpacity));
       }
     }
   };
@@ -762,6 +832,20 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     const imgW = Math.max(4, layout.width - pad * 2);
     const imgH = Math.max(4, layout.height - pad * 2);
 
+    const isPhotoSign = sign.style === 'photo' && Boolean(sign.photoUrl);
+    const signMeta = isPhotoSign ? null : getSignStyleMeta(sign.style);
+    const distLabel = formatPhotoDistanceKm(presentation.item.routeDistanceKm);
+    const sc = scaleRef.current || 1;
+    const showLabels = overlaysRef.current?.showPhotoLabels !== false;
+    const trimmedLabel = sign.text?.trim() || '';
+    const signLayout = isPhotoSign
+      ? null
+      : computeSignCardLayout(sc, distLabel, sign.text, showLabels);
+
+    const activeCardW = signLayout ? signLayout.width : layout.width;
+    const activeCardH = signLayout ? signLayout.height : layout.height;
+    const activeCornerR = signLayout ? signLayout.cornerRadius : layout.cornerRadius;
+
     if (svgPhotoCardGroupRef.current) {
       svgPhotoCardGroupRef.current.setAttribute(
         'transform',
@@ -769,11 +853,19 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
       );
     }
     if (svgPhotoCardBgRef.current) {
-      svgPhotoCardBgRef.current.setAttribute('x', (-layout.width / 2).toFixed(1));
-      svgPhotoCardBgRef.current.setAttribute('y', (-layout.height / 2).toFixed(1));
-      svgPhotoCardBgRef.current.setAttribute('width', layout.width.toFixed(1));
-      svgPhotoCardBgRef.current.setAttribute('height', layout.height.toFixed(1));
-      svgPhotoCardBgRef.current.setAttribute('rx', layout.cornerRadius.toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('x', (-activeCardW / 2).toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('y', (-activeCardH / 2).toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('width', activeCardW.toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('height', activeCardH.toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute('rx', activeCornerR.toFixed(1));
+      svgPhotoCardBgRef.current.setAttribute(
+        'fill',
+        isPhotoSign ? '#ffffff' : 'rgba(15, 23, 42, 0.94)'
+      );
+      svgPhotoCardBgRef.current.setAttribute(
+        'stroke',
+        isPhotoSign ? '#1b1f24' : (signMeta?.accent || '#14b8a6')
+      );
     }
     if (svgPhotoClipRectRef.current) {
       svgPhotoClipRectRef.current.setAttribute('x', (-imgW / 2).toFixed(1));
@@ -786,13 +878,87 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
       );
     }
     if (svgPhotoImageRef.current) {
-      if (svgPhotoImageRef.current.getAttribute('href') !== (sign.photoUrl || '')) {
-        svgPhotoImageRef.current.setAttribute('href', sign.photoUrl || '');
+      if (isPhotoSign) {
+        svgPhotoImageRef.current.style.display = '';
+        if (svgPhotoImageRef.current.getAttribute('href') !== (sign.photoUrl || '')) {
+          svgPhotoImageRef.current.setAttribute('href', sign.photoUrl || '');
+        }
+        svgPhotoImageRef.current.setAttribute('x', (-imgW / 2).toFixed(1));
+        svgPhotoImageRef.current.setAttribute('y', (-imgH / 2).toFixed(1));
+        svgPhotoImageRef.current.setAttribute('width', imgW.toFixed(1));
+        svgPhotoImageRef.current.setAttribute('height', imgH.toFixed(1));
+      } else {
+        svgPhotoImageRef.current.style.display = 'none';
       }
-      svgPhotoImageRef.current.setAttribute('x', (-imgW / 2).toFixed(1));
-      svgPhotoImageRef.current.setAttribute('y', (-imgH / 2).toFixed(1));
-      svgPhotoImageRef.current.setAttribute('width', imgW.toFixed(1));
-      svgPhotoImageRef.current.setAttribute('height', imgH.toFixed(1));
+    }
+    if (svgSignIconGroupRef.current && svgSignIconBgRef.current && svgSignIconTextRef.current) {
+      if (!isPhotoSign && signMeta && signLayout) {
+        const ix = -activeCardW / 2 + signLayout.padX;
+        const iy = -signLayout.iconSize / 2;
+        svgSignIconGroupRef.current.style.display = '';
+        svgSignIconGroupRef.current.setAttribute('transform', `translate(${ix.toFixed(1)}, ${iy.toFixed(1)})`);
+        svgSignIconBgRef.current.setAttribute('width', signLayout.iconSize.toFixed(1));
+        svgSignIconBgRef.current.setAttribute('height', signLayout.iconSize.toFixed(1));
+        svgSignIconBgRef.current.setAttribute('rx', (7 * sc).toFixed(1));
+        svgSignIconBgRef.current.setAttribute('fill', signMeta.badgeBg);
+        svgSignIconTextRef.current.setAttribute('x', (signLayout.iconSize / 2).toFixed(1));
+        svgSignIconTextRef.current.setAttribute('y', (signLayout.iconSize / 2 + 1).toFixed(1));
+        svgSignIconTextRef.current.setAttribute('font-size', Math.round(16 * sc).toFixed(0));
+        svgSignIconTextRef.current.textContent = signMeta.icon;
+      } else {
+        svgSignIconGroupRef.current.style.display = 'none';
+      }
+    }
+
+    // Distance badge
+    if (svgPhotoDistGroupRef.current && svgPhotoDistBgRef.current && svgPhotoDistTextRef.current) {
+      const badgeFontSize = Math.max(9, 11 * sc);
+      const bw = distLabel.length * badgeFontSize * 0.62 + 12 * sc;
+      const bh = badgeFontSize + 8 * sc;
+      const bx = signLayout
+        ? -activeCardW / 2 + signLayout.padX + signLayout.iconSize + 10 * sc
+        : -layout.width / 2 + pad + 6 * sc;
+      const by = signLayout
+        ? (showLabels && trimmedLabel ? activeCardH / 2 - signLayout.padY - bh + 3 * sc : -bh / 2)
+        : -layout.height / 2 + pad + 6 * sc;
+      svgPhotoDistGroupRef.current.style.display = '';
+      svgPhotoDistGroupRef.current.setAttribute('transform', `translate(${bx.toFixed(1)}, ${by.toFixed(1)})`);
+      svgPhotoDistBgRef.current.setAttribute('width', bw.toFixed(1));
+      svgPhotoDistBgRef.current.setAttribute('height', bh.toFixed(1));
+      svgPhotoDistBgRef.current.setAttribute('rx', (5 * sc).toFixed(1));
+      svgPhotoDistTextRef.current.setAttribute('x', (bw / 2).toFixed(1));
+      svgPhotoDistTextRef.current.setAttribute('y', (bh / 2).toFixed(1));
+      svgPhotoDistTextRef.current.setAttribute('font-size', badgeFontSize.toFixed(1));
+      svgPhotoDistTextRef.current.textContent = distLabel;
+    }
+
+    // Photo / Sign label (controlled by global Show Photo Labels)
+    if (svgPhotoLabelGroupRef.current && svgPhotoLabelBgRef.current && svgPhotoLabelTextRef.current) {
+      if (showLabels && trimmedLabel.length > 0) {
+        const labelFontSize = signLayout ? signLayout.fontSize : Math.max(10, 12 * sc);
+        const maxW = signLayout
+          ? Math.max(30, activeCardW - signLayout.padX * 2 - signLayout.iconSize - 10 * sc)
+          : Math.max(40, layout.width - pad * 2 - 12 * sc);
+        const lw = Math.min(maxW, trimmedLabel.length * labelFontSize * 0.58 + 14 * sc);
+        const lh = labelFontSize + 8 * sc;
+        const lx = signLayout
+          ? -activeCardW / 2 + signLayout.padX + signLayout.iconSize + 10 * sc
+          : -lw / 2;
+        const ly = signLayout
+          ? -activeCardH / 2 + signLayout.padY - 2 * sc
+          : layout.height / 2 - pad - lh - 6 * sc;
+        svgPhotoLabelGroupRef.current.style.display = '';
+        svgPhotoLabelGroupRef.current.setAttribute('transform', `translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`);
+        svgPhotoLabelBgRef.current.setAttribute('width', lw.toFixed(1));
+        svgPhotoLabelBgRef.current.setAttribute('height', lh.toFixed(1));
+        svgPhotoLabelBgRef.current.setAttribute('rx', (6 * sc).toFixed(1));
+        svgPhotoLabelTextRef.current.setAttribute('x', (lw / 2).toFixed(1));
+        svgPhotoLabelTextRef.current.setAttribute('y', (lh / 2).toFixed(1));
+        svgPhotoLabelTextRef.current.setAttribute('font-size', labelFontSize.toFixed(1));
+        svgPhotoLabelTextRef.current.textContent = trimmedLabel;
+      } else {
+        svgPhotoLabelGroupRef.current.style.display = 'none';
+      }
     }
 
     const showLeader =
@@ -955,16 +1121,15 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
           : isFlyAlongPreset
           ? 50
           : 0;
-      const effectiveZoom =
+      const rawEffectiveZoom =
         cameraPresetRef.current === 'whole_tour'
           ? activeBlock?.zoom ?? followZoomRef.current
           : activeBlock
           ? activeBlock.zoom
-          : followZoomRef.current !== 8
-          ? followZoomRef.current
-          : isFlyAlongPreset
-          ? 12
-          : 8;
+          : followZoomRef.current;
+      const effectiveZoom = isFlyAlongPreset
+        ? clampFlyAlongZoom(rawEffectiveZoom)
+        : (rawEffectiveZoom !== undefined ? rawEffectiveZoom : 8);
       const effectiveRotate = activeBlock?.rotateOffset ?? rotateOffsetRef.current;
       const effectiveFollowOrient =
         activeBlock?.followOrient ?? (isFlyAlongPreset ? 'heading' : followOrientRef.current);
@@ -1324,7 +1489,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
       bearing: 0,
       pitch: 0,
       interactive: !isExportRef.current,
-      pixelRatio: isExportRef.current ? 1 : undefined,
+      pixelRatio: isExportRef.current ? (exportPixelRatio ?? 1) : undefined,
       attributionControl: isExportRef.current && !includeMapCredit ? false : { compact: true },
       canvasContextAttributes: { preserveDrawingBuffer: true },
     });
@@ -1593,11 +1758,16 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
 
     const didCameraPresetChange = prevCameraPresetRef.current !== cameraPreset;
     prevCameraPresetRef.current = cameraPreset;
+    const didZoomChange =
+      prevFollowZoomRef.current !== followZoom ||
+      prevWholeTourZoomOffsetRef.current !== wholeTourZoomOffset;
+    prevFollowZoomRef.current = followZoom;
+    prevWholeTourZoomOffsetRef.current = wholeTourZoomOffset;
 
-    // In route step, allow camera tracking when Quick Route Preview is active
-    // or when the user just switched the camera preset;
+    // In route step, allow camera tracking when Quick Route Preview is active,
+    // when the user just switched the camera preset, or when the user adjusts zoom;
     // exit early only during manual route editing
-    if (currentStep === 'route' && !isQuickPreviewActive && !didCameraPresetChange) return;
+    if (currentStep === 'route' && !isQuickPreviewActive && !didCameraPresetChange && !didZoomChange) return;
     if (!isPlaybackActive && currentStep === 'signs') return;
 
     // Check if a timeline cameraBlock overrides the mode at this playhead ratio
@@ -1610,9 +1780,12 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     const effectivePitch = cameraPreset === 'whole_tour'
       ? (activeBlock?.pitch ?? (tilt !== 0 ? tilt : 10))
       : (activeBlock ? activeBlock.pitch : (tilt !== 0 ? tilt : (isFlyAlongPreset ? 50 : 0)));
-    const effectiveZoom = cameraPreset === 'whole_tour'
+    const rawEffectiveZoom = cameraPreset === 'whole_tour'
       ? (activeBlock?.zoom ?? followZoom)
-      : (activeBlock ? activeBlock.zoom : (followZoom !== 8 ? followZoom : (isFlyAlongPreset ? 12 : 8)));
+      : (activeBlock ? activeBlock.zoom : followZoom);
+    const effectiveZoom = isFlyAlongPreset
+      ? clampFlyAlongZoom(rawEffectiveZoom)
+      : (rawEffectiveZoom !== undefined ? rawEffectiveZoom : 8);
     const effectiveRotate = activeBlock?.rotateOffset ?? rotateOffset;
     const effectiveFollowOrient = activeBlock?.followOrient ?? (isFlyAlongPreset ? 'heading' : followOrient);
     const effectiveDistKm = activeBlock?.distanceKm ?? distanceKm ?? 2.3;
@@ -1720,12 +1893,22 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
 
       isProgrammaticCameraChangeRef.current = true;
       try {
-        map.jumpTo({
-          center: centerPos,
-          zoom: effectiveZoom,
-          pitch: effectivePitch,
-          bearing,
-        });
+        if (didZoomChange && !isPlaybackActive) {
+          map.easeTo({
+            center: centerPos,
+            zoom: effectiveZoom,
+            pitch: effectivePitch,
+            bearing,
+            duration: 80,
+          });
+        } else {
+          map.jumpTo({
+            center: centerPos,
+            zoom: effectiveZoom,
+            pitch: effectivePitch,
+            bearing,
+          });
+        }
       } finally {
         isProgrammaticCameraChangeRef.current = false;
       }
@@ -1798,6 +1981,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
     cameraMode,
     followOrient,
     followZoom,
+    wholeTourZoomOffset,
     tilt,
     lookAhead,
     distanceKm,
@@ -2136,10 +2320,13 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
         stops: updatedStops,
       });
     } else if (draggingTitle && overlaysRef.current) {
+      const curFrame = frameRef.current;
+      const pctX = curFrame.width > 0 ? ((x - curFrame.x) / curFrame.width) * 100 : 50;
+      const pctY = curFrame.height > 0 ? ((y - curFrame.y) / curFrame.height) * 100 : 8;
       onUpdateOverlaysRef.current?.({
         ...overlaysRef.current,
-        titleX: Math.round(x),
-        titleY: Math.round(y),
+        titleX: Math.round(Math.max(0, Math.min(100, pctX)) * 10) / 10,
+        titleY: Math.round(Math.max(0, Math.min(100, pctY)) * 10) / 10,
       });
     } else if (draggingSignId && signsRef.current) {
       const sign = signsRef.current.find((s) => s.id === draggingSignId);
@@ -2563,32 +2750,20 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
           {/* Signs, Photos & Waypoints (Oct 8 & 29 changelog) */}
           {signs &&
             (() => {
-              const progressRatio =
-                routeProgress !== undefined && Number.isFinite(routeProgress)
-                  ? Math.min(1, Math.max(0, routeProgress))
-                  : isQuickPreviewActive && quickPreviewProgress !== undefined
-                  ? Math.min(1, Math.max(0, quickPreviewProgress))
-                  : (duration && duration > 0 && currentTime !== undefined
-                    ? Math.min(1, Math.max(0, currentTime / duration))
-                    : 1);
-              const mainPts = routes[0]?.points || [];
-              const currIdx = Math.min(
-                mainPts.length - 1,
-                Math.max(0, Math.floor(mainPts.length * progressRatio))
-              );
               const isStaticSignsEditing =
                 currentStep === 'signs' &&
                 !isPlaying &&
                 !isPlaybackActive;
 
+              const tabSigns = signs.filter((s) => (s.style === 'photo' ? Boolean(s.photoUrl) : true));
               const photoSigns = signs.filter((s) => s.style === 'photo' && s.photoUrl);
               const photoOrderById = new Map<string, number>();
               photoSigns.forEach((s, i) => photoOrderById.set(s.id, i + 1));
 
-              // Group co-located photos so multiple photos at the same location fan out cleanly
+              // Group co-located signs/photos so multiple items at the same location fan out cleanly
               const clusterCounts = new Map<string, number>();
               const photoClusterOffsetById = new Map<string, { dx: number; dy: number }>();
-              for (const s of photoSigns) {
+              for (const s of tabSigns) {
                 const key = `${s.lng.toFixed(4)},${s.lat.toFixed(4)}`;
                 const idxInCluster = clusterCounts.get(key) || 0;
                 clusterCounts.set(key, idxInCluster + 1);
@@ -2598,41 +2773,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 });
               }
 
-              // Filter visible signs by triggerMode ('always' | 'onPassed' | 'whilePassing')
-              // Animated photos are rendered sequentially via svgActivePhotoGroupRef.
-              const visibleSigns = signs.filter((sign) => {
-                if (sign.style === 'photo') {
-                  return isStaticSignsEditing && Boolean(sign.photoUrl);
-                }
-                // While editing in the Signs step and not playing, show all signs so user can see/drag them
-                if (currentStep === 'signs' && !isPlaying) return true;
-                if (sign.triggerMode === 'always' || mainPts.length === 0) return true;
-
-                if (sign.routeDistanceKm !== undefined && (totalRouteDistanceKm || 0) > 0) {
-                  const traveledKm = progressRatio * (totalRouteDistanceKm || 0);
-                  return traveledKm >= sign.routeDistanceKm;
-                }
-
-                // Find nearest point index on main route
-                let closestIdx = 0;
-                let minDistSq = Infinity;
-                for (let i = 0; i < mainPts.length; i++) {
-                  const dSq =
-                    (mainPts[i].lng - sign.lng) ** 2 + (mainPts[i].lat - sign.lat) ** 2;
-                  if (dSq < minDistSq) {
-                    minDistSq = dSq;
-                    closestIdx = i;
-                  }
-                }
-                if (sign.triggerMode === 'onPassed') {
-                  return currIdx >= closestIdx;
-                }
-                if (sign.triggerMode === 'whilePassing') {
-                  const windowPts = Math.max(2, Math.ceil(mainPts.length * 0.1));
-                  return Math.abs(currIdx - closestIdx) <= windowPts;
-                }
-                return true;
-              });
+              // While editing in the Photos tab (not playing), show all photos & signs as static selectable markers.
+              // During playback, both photos and signs animate sequentially via svgActivePhotoGroupRef.
+              const visibleSigns = isStaticSignsEditing ? tabSigns : [];
 
               return visibleSigns.map((sign) => {
                 if (getCameraClipW(map, sign.lng, sign.lat, 0) <= 0.05) return null;
@@ -2739,8 +2882,23 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 }
 
                 // Preset Signs: Camp, Start, Finish, Hotel, Pin (Oct 8 changelog)
+                const isSelectedSign = selectedSignId === sign.id;
+                const signFan = photoClusterOffsetById.get(sign.id) || { dx: 0, dy: 0 };
                 return (
-                  <g key={sign.id} transform={`translate(${p.x}, ${p.y})`} {...signDragProps}>
+                  <g
+                    key={sign.id}
+                    data-testid={`sign-map-marker-${sign.id}`}
+                    transform={`translate(${p.x + signFan.dx}, ${p.y + signFan.dy}) scale(${isSelectedSign ? 1.15 : 1})`}
+                    {...signDragProps}
+                    onPointerDown={(e) => {
+                      onSelectSign?.(sign.id);
+                      signDragProps.onPointerDown?.(e);
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectSign?.(sign.id);
+                    }}
+                  >
                     <ellipse cx={0} cy={0} rx={5 * scale} ry={2 * scale} fill="rgba(0,0,0,0.3)" />
 
                     {sign.style === 'camp' ? (
@@ -2863,68 +3021,139 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                   preserveAspectRatio="xMidYMid slice"
                   clipPath="url(#active-photo-clip)"
                 />
+                <g ref={svgSignIconGroupRef} style={{ display: 'none' }}>
+                  <rect ref={svgSignIconBgRef} x="0" y="0" width="28" height="28" rx="7" fill="#134e4a" />
+                  <text
+                    ref={svgSignIconTextRef}
+                    x="14"
+                    y="15"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize="16"
+                  />
+                </g>
+                <g ref={svgPhotoDistGroupRef} style={{ display: 'none' }}>
+                  <rect
+                    ref={svgPhotoDistBgRef}
+                    x="0"
+                    y="0"
+                    width="48"
+                    height="18"
+                    rx="5"
+                    fill="rgba(15, 23, 42, 0.88)"
+                    stroke="rgba(20, 184, 166, 0.7)"
+                    strokeWidth="1"
+                  />
+                  <text
+                    ref={svgPhotoDistTextRef}
+                    x="24"
+                    y="9"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#ffffff"
+                    fontSize="11"
+                    fontWeight="700"
+                    fontFamily='"JetBrains Mono", monospace'
+                  />
+                </g>
+                <g ref={svgPhotoLabelGroupRef} style={{ display: 'none' }}>
+                  <rect
+                    ref={svgPhotoLabelBgRef}
+                    x="0"
+                    y="0"
+                    width="80"
+                    height="22"
+                    rx="6"
+                    fill="rgba(15, 23, 42, 0.88)"
+                    stroke="rgba(255, 255, 255, 0.25)"
+                    strokeWidth="1"
+                  />
+                  <text
+                    ref={svgPhotoLabelTextRef}
+                    x="40"
+                    y="11"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#ffffff"
+                    fontSize="12"
+                    fontWeight="700"
+                    fontFamily='"Inter", sans-serif'
+                  />
+                </g>
               </g>
             </g>
           )}
 
-          {overlays?.title && (
-            <g
-              data-testid="draggable-title-hud"
-              transform={`translate(${overlays.titleX ?? frame.x + 24}, ${overlays.titleY ?? frame.y + 36})`}
-              style={{
-                pointerEvents: currentStep === 'overlays' || !isPlaying ? 'all' : 'none',
-                cursor: currentStep === 'overlays' || !isPlaying ? 'grab' : 'default',
-              }}
-              onPointerDown={(e) => {
-                if (currentStep !== 'overlays' && isPlaying) return;
-                e.stopPropagation();
-                if (activePointerIdRef.current !== null) return;
-                setDraggingTitle(true);
-                startDragInteraction(e.pointerId);
-              }}
-            >
-              {/* Subtle dashed selection boundary when editing overlays */}
-              {currentStep === 'overlays' && (
-                <rect
-                  x="-8"
-                  y="-26"
-                  width={Math.max(120, overlays.title.length * 15 * scale + 24)}
-                  height={overlays.subtitle ? 56 * scale : 36 * scale}
-                  rx="6"
-                  fill="rgba(20, 184, 166, 0.08)"
-                  stroke="rgba(20, 184, 166, 0.45)"
-                  strokeWidth="1.2"
-                  strokeDasharray="4 3"
-                />
-              )}
-              <text
-                fill="#ffffff"
-                fontSize={Math.max(16, 22 * scale)}
-                fontWeight="800"
-                stroke="#000000"
-                strokeWidth="4"
-                paintOrder="stroke"
-                fontFamily="sans-serif"
+          {!isExport && overlays?.title && (() => {
+            const layout = computeTitleLayout(overlays, frame, scale);
+            const fontSpec = resolveTitleFontSpec(overlays.titleFont);
+            const titleColor = resolveTitleColor(overlays.titleColor);
+            return (
+              <g
+                data-testid="draggable-title-hud"
+                transform={`translate(${layout.originX}, ${layout.originY})`}
+                style={{
+                  pointerEvents: currentStep === 'overlays' || !isPlaying ? 'all' : 'none',
+                  cursor: currentStep === 'overlays' || !isPlaying ? 'grab' : 'default',
+                }}
+                onPointerDown={(e) => {
+                  if (currentStep !== 'overlays' && isPlaying) return;
+                  e.stopPropagation();
+                  if (activePointerIdRef.current !== null) return;
+                  setDraggingTitle(true);
+                  startDragInteraction(e.pointerId);
+                }}
               >
-                {overlays.title}
-              </text>
-              {overlays.subtitle && (
+                {/* Subtle dashed selection boundary when editing overlays */}
+                {currentStep === 'overlays' && (
+                  <rect
+                    x={-8}
+                    y={-4}
+                    width={layout.boxWidth}
+                    height={layout.boxHeight + 8}
+                    rx="6"
+                    fill="rgba(20, 184, 166, 0.08)"
+                    stroke="rgba(20, 184, 166, 0.45)"
+                    strokeWidth="1.2"
+                    strokeDasharray="4 3"
+                  />
+                )}
                 <text
-                  y={22 * scale}
-                  fill="#ffffff"
-                  fontSize={Math.max(12, 14 * scale)}
-                  fontWeight="600"
-                  opacity={0.85}
-                  stroke="#000000"
-                  strokeWidth="3"
+                  x={layout.centerX}
+                  y={layout.titleBaselineY}
+                  textAnchor="middle"
+                  dominantBaseline="alphabetic"
+                  fill={titleColor}
+                  fontSize={layout.titleFontSize}
+                  fontWeight={fontSpec.weight}
+                  stroke="rgba(0, 0, 0, 0.85)"
+                  strokeWidth={layout.titleStrokeWidth}
                   paintOrder="stroke"
-                  fontFamily="sans-serif"
+                  fontFamily={fontSpec.fontFamily}
                 >
-                  {overlays.subtitle}
+                  {overlays.title}
                 </text>
-              )}
-            </g>
-          )}
+                {overlays.subtitle && (
+                  <text
+                    x={layout.centerX}
+                    y={layout.subtitleBaselineY}
+                    textAnchor="middle"
+                    dominantBaseline="alphabetic"
+                    fill={titleColor}
+                    fontSize={layout.subtitleFontSize}
+                    fontWeight="600"
+                    opacity={0.88}
+                    stroke="rgba(0, 0, 0, 0.85)"
+                    strokeWidth={layout.subtitleStrokeWidth}
+                    paintOrder="stroke"
+                    fontFamily={fontSpec.fontFamily}
+                  >
+                    {overlays.subtitle}
+                  </text>
+                )}
+              </g>
+            );
+          })()}
 
           {/* Overlays HUD: Live Animated Elevation Profile Chart */}
           {overlays?.showElevationProfile &&
@@ -2989,7 +3218,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
             })()}
 
           {/* Overlays HUD: Distance, Speed, Altitude, Climb & Descent Telemetry (Oct 18 & 21 changelog) */}
-          {(overlays?.showDistance ||
+          {!isExport && (overlays?.showDistance ||
             overlays?.showAltitude ||
             overlays?.showSpeed ||
             overlays?.showClimbDescent) &&
@@ -3021,66 +3250,49 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 }
               }
 
-              // Unit conversion (metric / imperial / nautical)
-              const unit = overlays?.unit || 'metric';
-              const distMult = unit === 'imperial' ? 0.621371 : unit === 'nautical' ? 0.539957 : 1;
-              const distUnit = unit === 'imperial' ? 'mi' : unit === 'nautical' ? 'nm' : 'km';
-              const eleMult = unit === 'imperial' || unit === 'nautical' ? 3.28084 : 1;
-              const eleUnit = unit === 'imperial' || unit === 'nautical' ? 'ft' : 'm';
-              const speedUnit = unit === 'imperial' ? 'mph' : unit === 'nautical' ? 'kn' : 'km/h';
+              const hudText = buildInfoCardTelemetryText({
+                overlays,
+                distanceKm: routes[0]?.stats?.distanceKm,
+                avgSpeedKmh: routes[0]?.stats?.avgSpeedKmh,
+                progressRatio,
+                currentEleM: currentEle,
+                currentGainM: currentGain,
+                currentLossM: currentLoss,
+              });
+              if (!hudText) return null;
 
-              const distVal = routes[0]?.stats?.distanceKm
-                ? (routes[0].stats.distanceKm * progressRatio * distMult).toFixed(1)
-                : '0.0';
-              const eleVal =
-                currentEle !== undefined ? `${Math.round(currentEle * eleMult)}${eleUnit}` : `-- ${eleUnit}`;
-              const gainVal = Math.round(currentGain * eleMult);
-              const lossVal = Math.round(currentLoss * eleMult);
-              const speedVal = routes[0]?.stats?.avgSpeedKmh
-                ? `${(routes[0].stats.avgSpeedKmh * distMult).toFixed(1)} ${speedUnit}`
-                : `-- ${speedUnit}`;
-
-              // Theme styling
-              const hudTheme = overlays?.theme || 'dark';
-              const bgFill =
-                hudTheme === 'light'
-                  ? 'rgba(255, 255, 255, 0.88)'
-                  : hudTheme === 'vintage'
-                  ? 'rgba(244, 232, 206, 0.9)'
-                  : hudTheme === 'bold'
-                  ? 'rgba(255, 77, 46, 0.9)'
-                  : hudTheme === 'outdoor'
-                  ? 'rgba(24, 48, 36, 0.85)'
-                  : hudTheme === 'minimal'
-                  ? 'rgba(0, 0, 0, 0.45)'
-                  : 'rgba(15, 20, 25, 0.8)';
-              const textFill =
-                hudTheme === 'light' || hudTheme === 'vintage' ? '#1b1f24' : '#ffffff';
+              const cardLayout = computeInfoCardLayout(hudText, scale, overlays?.infoCardScale);
+              const cardOpacity = clampOverlayOpacity(overlays?.infoCardOpacity, 1.0);
+              const themeColors = getHudThemeColors(overlays?.theme);
+              const cardX = frame.x + 24 * scale;
+              const cardY = frame.y + frame.height - 24 * scale - cardLayout.height;
 
               return (
-                <g transform={`translate(${frame.x + 24}, ${frame.y + frame.height - 30})`}>
+                <g
+                  transform={`translate(${cardX}, ${cardY})`}
+                  opacity={cardOpacity}
+                >
                   <rect
-                    x="-8"
-                    y="-24"
-                    width={310 * scale}
-                    height={36 * scale}
-                    rx="6"
-                    fill={bgFill}
-                    stroke="rgba(255, 255, 255, 0.15)"
+                    x={0}
+                    y={0}
+                    width={cardLayout.width}
+                    height={cardLayout.height}
+                    rx={cardLayout.cornerRadius}
+                    fill={themeColors.bgFill}
+                    stroke={themeColors.borderStroke}
+                    strokeWidth={cardLayout.borderWidth}
                   />
                   <text
-                    y="0"
-                    fill={textFill}
-                    fontSize={Math.max(11, 13 * scale)}
+                    x={cardLayout.textX}
+                    y={cardLayout.textY}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={themeColors.textFill}
+                    fontSize={cardLayout.fontSize}
                     fontWeight="700"
-                    fontFamily="monospace"
+                    fontFamily='"JetBrains Mono", monospace'
                   >
-                    {overlays.showDistance && `${distVal} ${distUnit}`}
-                    {overlays.showAltitude && ` · ${eleVal}`}
-                    {overlays.showClimbDescent
-                      ? ` · ▲+${gainVal}${eleUnit} ▼-${lossVal}${eleUnit}`
-                      : ''}
-                    {overlays.showSpeed && ` · ${speedVal}`}
+                    {hudText}
                   </text>
                 </g>
               );
@@ -3088,11 +3300,11 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
 
           {/* Overlays HUD: Compass Rose */}
           {overlays?.showCompass && map && (
-            <g transform={`translate(${frame.x + frame.width - 44}, ${frame.y + 44})`}>
+            <g transform={`translate(${frame.x + frame.width - 44 * scale}, ${frame.y + 44 * scale}) scale(${scale})`}>
               <circle
                 cx="0"
                 cy="0"
-                r={22 * scale}
+                r={22}
                 fill="rgba(15, 20, 25, 0.7)"
                 stroke="#ffffff"
                 strokeWidth="1.5"
@@ -3106,18 +3318,34 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
           )}
 
           {/* Map Credit Watermark (Oct 30 changelog: can be left out of video) */}
-          {includeMapCredit !== false && (
-            <text
-              x={frame.x + frame.width - 12}
-              y={frame.y + frame.height - 10}
-              textAnchor="end"
-              fill="rgba(255, 255, 255, 0.65)"
-              fontSize={Math.max(9, 10 * scale)}
-              fontFamily="sans-serif"
-            >
-              © OpenStreetMap contributors · MapLibre
-            </text>
-          )}
+          {!isExport && includeMapCredit !== false && (() => {
+            const creditLayout = computeMapCreditLayout(mapCredit, frame, scale);
+            return (
+              <g pointerEvents="none">
+                <rect
+                  x={creditLayout.rectX}
+                  y={creditLayout.rectY}
+                  width={creditLayout.rectWidth}
+                  height={creditLayout.rectHeight}
+                  rx={creditLayout.borderRadius}
+                  ry={creditLayout.borderRadius}
+                  fill={creditLayout.backgroundColor}
+                />
+                <text
+                  x={creditLayout.textX}
+                  y={creditLayout.textY}
+                  textAnchor="middle"
+                  dominantBaseline="alphabetic"
+                  fill={creditLayout.textColor}
+                  fontSize={creditLayout.fontSize}
+                  fontWeight="500"
+                  fontFamily={creditLayout.fontFamily}
+                >
+                  {creditLayout.text}
+                </text>
+              </g>
+            );
+          })()}
 
           {/* Live Freehand Stroke Preview */}
           {!isQuickPreviewActive && currentStep === 'route' && map && freehandPreviewPts.length >= 2 && (() => {
@@ -3266,6 +3494,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
           {!isExport && map && (() => {
             const descriptors = buildStopLabelDescriptors(canonicalRoute?.stops || []);
             const canDragStops = !isQuickPreviewActive && currentStep === 'route';
+            const labelScale = clampOverlayScale(overlays?.stopLabelScale, 0.6, 1.6, 1.0);
+            const labelOpacity = clampOverlayOpacity(overlays?.stopLabelOpacity, 1.0);
+            const pinScale = scale * STOP_PIN_BASE_SCALE;
 
             if (descriptors.length > 0) {
               return descriptors.map((desc) => {
@@ -3276,7 +3507,9 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
                   return null;
                 }
-                const labelDx = computeClampedLabelOffsetX(p.x, desc.pillWidth, frame);
+                const scaledW = desc.pillWidth * labelScale * pinScale;
+                const labelDx = computeClampedLabelOffsetX(p.x, scaledW, frame, 8 * scale) / pinScale;
+                const pillY = desc.pillOffsetY - (labelScale - 1) * desc.pillHeight * 0.5;
 
                 return (
                   <g
@@ -3286,7 +3519,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                       else stopMarkerRefs.current.delete(desc.id);
                     }}
                     data-testid={`canonical-stop-${desc.id}`}
-                    transform={`translate(${p.x}, ${p.y})`}
+                    transform={`translate(${p.x}, ${p.y}) scale(${pinScale})`}
                     style={{
                       pointerEvents: canDragStops ? 'all' : 'none',
                       cursor: canDragStops ? 'grab' : 'default',
@@ -3303,7 +3536,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                     }
                   >
                     {/* Ground drop shadow */}
-                    <ellipse cx={0} cy={0} rx={10 * scale} ry={4 * scale} fill="rgba(0,0,0,0.35)" />
+                    <ellipse cx={0} cy={0} rx={10} ry={4} fill="rgba(0,0,0,0.35)" />
                     {/* Pin shape */}
                     <path
                       d="M0 0 C -3 -8, -14 -16, -14 -26 C -14 -35, -8 -41, 0 -41 C 8 -41, 14 -35, 14 -26 C 14 -16, 3 -8, 0 0 Z"
@@ -3311,7 +3544,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                       stroke="#ffffff"
                       strokeWidth="2"
                     />
-                    <circle cx={0} cy={-26 * scale} r={4.5 * scale} fill="#ffffff" />
+                    <circle cx={0} cy={-26} r={4.5} fill="#ffffff" />
                     {/* Stop name pill badge (1 or 2 lines) */}
                     {desc.lines.length > 0 && (
                       <g
@@ -3319,7 +3552,8 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                           if (el) stopLabelGroupRefs.current.set(desc.id, el);
                           else stopLabelGroupRefs.current.delete(desc.id);
                         }}
-                        transform={`translate(${labelDx}, ${desc.pillOffsetY * scale})`}
+                        transform={`translate(${labelDx}, ${pillY}) scale(${labelScale})`}
+                        opacity={labelOpacity}
                       >
                         <rect
                           x={-(desc.pillWidth / 2)}

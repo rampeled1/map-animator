@@ -78,9 +78,9 @@ export function createNewProject(existingProjects: ProjectSummary[] = []): MapPr
     ],
     overlays: {
       showDistance: true,
-      showAltitude: true,
-      showSpeed: true,
-      showElevationProfile: true,
+      showAltitude: false,
+      showSpeed: false,
+      showElevationProfile: false,
       showCompass: true,
       unit: 'metric',
       theme: 'dark',

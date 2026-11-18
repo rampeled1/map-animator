@@ -15,6 +15,11 @@ import { calculateTrackStats } from '../utils/gpxParser';
 import { notify, dismissNotification } from '../utils/notificationStore';
 import { validateRouteStops } from '../utils/routeValidation';
 import {
+  FLY_ALONG_MIN_ZOOM,
+  FLY_ALONG_MAX_ZOOM,
+  clampFlyAlongZoom,
+} from '../utils/cameraPresetMapper';
+import {
   Plus,
   Car,
   Bike,
@@ -84,6 +89,10 @@ interface RouteEditorPanelProps {
   onSetDuration?: (duration: number, preset?: DurationPreset) => void;
   cameraPreset?: CameraModePreset;
   onSetCameraPreset?: (preset: CameraModePreset) => void;
+  followZoom?: number;
+  onSetFollowZoom?: (zoom: number) => void;
+  wholeTourZoomOffset?: number;
+  onSetWholeTourZoomOffset?: (offset: number) => void;
   activeFreeDrawSegment?: { fromStopId: string; toStopId: string; tool: 'click' | 'freehand' } | null;
   onSetActiveFreeDrawSegment?: (seg: { fromStopId: string; toStopId: string; tool: 'click' | 'freehand' } | null) => void;
   onFinalizeFreeSegment?: () => void;
@@ -154,6 +163,10 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   onSetDuration,
   cameraPreset = 'whole_tour',
   onSetCameraPreset,
+  followZoom = 12,
+  onSetFollowZoom,
+  wholeTourZoomOffset = 0,
+  onSetWholeTourZoomOffset,
   activeFreeDrawSegment,
   onSetActiveFreeDrawSegment,
   onFinalizeFreeSegment,
@@ -1599,6 +1612,55 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
               Shows complete route overview
             </span>
           </button>
+        </div>
+
+        {/* Zoom Slider directly under Camera Preset */}
+        <div className="p-3 bg-[#1e293b]/70 border border-slate-700/80 rounded-xl space-y-1.5">
+          {cameraPreset === 'whole_tour' ? (
+            <>
+              <div className="flex justify-between items-center text-slate-300">
+                <span className="font-semibold">Whole Route Zoom</span>
+                <span className="font-mono text-teal-400">
+                  {wholeTourZoomOffset === 0 ? 'Auto-Fit (Max)' : `${wholeTourZoomOffset.toFixed(1)}`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min="-4.0"
+                max="0.0"
+                step="0.1"
+                aria-label="Whole route zoom"
+                value={wholeTourZoomOffset}
+                onChange={(e) => onSetWholeTourZoomOffset?.(parseFloat(e.target.value))}
+                className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+              />
+              <div className="flex justify-between text-[10px] text-slate-500">
+                <span>Wider View</span>
+                <span>Fit Route</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex justify-between items-center text-slate-300">
+                <span className="font-semibold">Fly Along Zoom</span>
+                <span className="font-mono text-teal-400">{clampFlyAlongZoom(followZoom).toFixed(1)}</span>
+              </div>
+              <input
+                type="range"
+                min={FLY_ALONG_MIN_ZOOM}
+                max={FLY_ALONG_MAX_ZOOM}
+                step="0.5"
+                aria-label="Fly along zoom"
+                value={clampFlyAlongZoom(followZoom)}
+                onChange={(e) => onSetFollowZoom?.(clampFlyAlongZoom(parseFloat(e.target.value)))}
+                className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+              />
+              <div className="flex justify-between text-[10px] text-slate-500">
+                <span>Wide</span>
+                <span>Close</span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 

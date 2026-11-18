@@ -120,9 +120,11 @@ export function computeClampedLabelOffsetX(
   return clampedCenterX - anchorX;
 }
 
+export const STOP_PIN_BASE_SCALE = 1.65;
+
 /**
  * Draws a canonical stop pin + pill label on a 2D Canvas (used during video export)
- * matching the editor's SVG appearance.
+ * matching the editor's SVG appearance at every output resolution.
  */
 export function drawStopPinAndLabelOnCanvas(
   ctx: CanvasRenderingContext2D,
@@ -130,14 +132,20 @@ export function drawStopPinAndLabelOnCanvas(
   anchorX: number,
   anchorY: number,
   scale: number,
-  frame: FrameBounds
+  frame: FrameBounds,
+  labelScale: number = 1.0,
+  labelOpacity: number = 1.0
 ): void {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const pinScale = safeScale * STOP_PIN_BASE_SCALE;
+
   ctx.save();
   ctx.translate(anchorX, anchorY);
+  ctx.scale(pinScale, pinScale);
 
   // Ground drop shadow
   ctx.beginPath();
-  ctx.ellipse(0, 0, 10 * scale, 4 * scale, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 10, 4, 0, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
   ctx.fill();
 
@@ -157,16 +165,25 @@ export function drawStopPinAndLabelOnCanvas(
 
   // Inner white dot
   ctx.beginPath();
-  ctx.arc(0, -26 * scale, 4.5 * scale, 0, Math.PI * 2);
+  ctx.arc(0, -26, 4.5, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
 
   // Stop name pill badge
   if (desc.lines.length > 0) {
-    const dx = computeClampedLabelOffsetX(anchorX, desc.pillWidth, frame);
-    const pillY = desc.pillOffsetY * scale;
-    const x = dx - desc.pillWidth / 2;
-    const y = pillY - desc.pillHeight / 2 - 1;
+    const safeLabelScale = Math.max(0.6, Math.min(1.6, Number.isFinite(labelScale) ? labelScale : 1));
+    const safeLabelOpacity = Math.max(0.1, Math.min(1.0, Number.isFinite(labelOpacity) ? labelOpacity : 1));
+    const scaledW = desc.pillWidth * safeLabelScale * pinScale;
+    const dx = computeClampedLabelOffsetX(anchorX, scaledW, frame, 8 * safeScale) / pinScale;
+    const pillY = desc.pillOffsetY - ((safeLabelScale - 1) * desc.pillHeight * 0.5);
+
+    ctx.save();
+    ctx.globalAlpha *= safeLabelOpacity;
+    ctx.translate(dx, pillY);
+    ctx.scale(safeLabelScale, safeLabelScale);
+
+    const x = -desc.pillWidth / 2;
+    const y = -desc.pillHeight / 2 - 1;
     const w = desc.pillWidth;
     const h = desc.pillHeight;
     const r = 10;
@@ -184,11 +201,12 @@ export function drawStopPinAndLabelOnCanvas(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     if (desc.lines.length === 1) {
-      ctx.fillText(desc.lines[0], dx, pillY + 3);
+      ctx.fillText(desc.lines[0], 0, 3);
     } else {
-      ctx.fillText(desc.lines[0], dx, pillY - 3);
-      ctx.fillText(desc.lines[1], dx, pillY + 10);
+      ctx.fillText(desc.lines[0], 0, -3);
+      ctx.fillText(desc.lines[1], 0, 10);
     }
+    ctx.restore();
   }
 
   ctx.restore();

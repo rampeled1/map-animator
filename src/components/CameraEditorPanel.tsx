@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { formatDurationDisplay } from '../utils/routeTiming';
+import {
+  FLY_ALONG_MIN_ZOOM,
+  FLY_ALONG_MAX_ZOOM,
+  clampFlyAlongZoom,
+} from '../utils/cameraPresetMapper';
 import type {
   CameraBlock,
   CameraMode,
@@ -29,6 +34,8 @@ interface CameraEditorPanelProps {
   onSetRotateOffset?: (deg: number) => void;
   followZoom: number;
   onSetFollowZoom: (zoom: number) => void;
+  wholeTourZoomOffset?: number;
+  onSetWholeTourZoomOffset?: (offset: number) => void;
   tilt: number;
   onSetTilt: (tilt: number) => void;
   distanceKm?: number;
@@ -62,6 +69,8 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
   onSetRotateOffset: _onSetRotateOffset,
   followZoom,
   onSetFollowZoom,
+  wholeTourZoomOffset = 0,
+  onSetWholeTourZoomOffset,
   tilt,
   onSetTilt,
   distanceKm: _distanceKm = 2.3,
@@ -180,6 +189,55 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
           </button>
         </div>
 
+        {/* Direct Zoom Slider under both Whole Route and Fly Along */}
+        <div className="p-3 bg-[#1e293b]/70 border border-slate-700/80 rounded-xl space-y-1.5">
+          {cameraPreset === 'whole_tour' ? (
+            <>
+              <div className="flex justify-between items-center text-slate-300">
+                <span className="font-semibold">Whole Route Zoom</span>
+                <span className="font-mono text-teal-400">
+                  {wholeTourZoomOffset === 0 ? 'Auto-Fit (Max)' : `${wholeTourZoomOffset.toFixed(1)}`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min="-4.0"
+                max="0.0"
+                step="0.1"
+                aria-label="Whole route zoom"
+                value={wholeTourZoomOffset}
+                onChange={(e) => onSetWholeTourZoomOffset?.(parseFloat(e.target.value))}
+                className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+              />
+              <div className="flex justify-between text-[10px] text-slate-500">
+                <span>Wider View</span>
+                <span>Fit Route</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex justify-between items-center text-slate-300">
+                <span className="font-semibold">Fly Along Zoom</span>
+                <span className="font-mono text-teal-400">{clampFlyAlongZoom(followZoom).toFixed(1)}</span>
+              </div>
+              <input
+                type="range"
+                min={FLY_ALONG_MIN_ZOOM}
+                max={FLY_ALONG_MAX_ZOOM}
+                step="0.5"
+                aria-label="Fly along zoom"
+                value={clampFlyAlongZoom(followZoom)}
+                onChange={(e) => onSetFollowZoom(clampFlyAlongZoom(parseFloat(e.target.value)))}
+                className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+              />
+              <div className="flex justify-between text-[10px] text-slate-500">
+                <span>Wide</span>
+                <span>Close</span>
+              </div>
+            </>
+          )}
+        </div>
+
         {/* ▾ Advanced Controls Disclosure */}
         <div className="pt-1">
           <button
@@ -192,42 +250,20 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
 
           {advancedOpen && (
             <div className="mt-3 p-3.5 bg-[#1e293b]/70 border border-slate-700 rounded-xl space-y-3.5 text-xs">
-              {/* Preset Specific Sliders */}
               {cameraPreset === 'whole_tour' ? (
                 <div className="space-y-1.5">
                   <div className="flex justify-between items-center text-slate-300">
-                    <span>Framing & Zoom</span>
+                    <span>Framing Bounds</span>
                     <span className="font-mono text-teal-400 bg-teal-500/10 px-2 py-0.5 rounded text-[10px]">
-                      Auto-fit via route bounds
+                      Protected (No Crop)
                     </span>
                   </div>
                   <p className="text-[10px] text-slate-400">
-                    The camera automatically computes the bounding box to frame the full route at a gentle angle.
+                    Whole Route computes the safe bounding box so all stops and route segments stay visible inside the video frame.
                   </p>
                 </div>
               ) : (
                 <>
-                  {/* Zoom Slider */}
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-slate-300">
-                      <span>Zoom Level</span>
-                      <span className="font-mono text-teal-400">{followZoom.toFixed(1)}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min="8"
-                      max="20"
-                      step="0.5"
-                      value={followZoom}
-                      onChange={(e) => onSetFollowZoom(parseFloat(e.target.value))}
-                      className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
-                    />
-                    <div className="flex justify-between text-[10px] text-slate-500">
-                      <span>Wide</span>
-                      <span>Close</span>
-                    </div>
-                  </div>
-
                   {/* Pitch / Tilt Slider */}
                   <div className="space-y-1">
                     <div className="flex justify-between text-slate-300">

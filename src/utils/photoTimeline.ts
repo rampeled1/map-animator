@@ -193,6 +193,104 @@ export function projectPointOntoRouteDistanceKm(
   return bestRouteDistKm;
 }
 
+export function formatPhotoDistanceKm(distanceKm: number): string {
+  if (!Number.isFinite(distanceKm) || distanceKm <= 0) return '0 km';
+  return `${Math.round(distanceKm)} km`;
+}
+
+export interface SegmentProjectionResult {
+  distanceKm: number;
+  nearestMeters: number;
+  isAmbiguous: boolean;
+}
+
+/**
+ * Projects a photo coordinate onto multiple route segments without introducing artificial
+ * connecting distances between disconnected segments.
+ * Preserves an explicit `routeDistanceKm` if provided (e.g. to disambiguate loops/out-and-back).
+ */
+export function projectPointOntoSegmentsDistanceKm(
+  lng: number,
+  lat: number,
+  segments: Array<{ geometry: RoutePoint[] }>,
+  explicitRouteDistanceKm?: number
+): SegmentProjectionResult {
+  if (explicitRouteDistanceKm !== undefined && Number.isFinite(explicitRouteDistanceKm)) {
+    return {
+      distanceKm: Math.max(0, explicitRouteDistanceKm),
+      nearestMeters: 0,
+      isAmbiguous: false,
+    };
+  }
+
+  let accKm = 0;
+  let bestDistSqM = Infinity;
+  let bestKm = 0;
+  let secondBestDistSqM = Infinity;
+  let bestSegmentIdx = -1;
+
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const metersPerDegLat = 111_320;
+  const metersPerDegLng = 111_320 * Math.max(0.01, Math.abs(cosLat));
+
+  for (let sIdx = 0; sIdx < segments.length; sIdx++) {
+    const geom = segments[sIdx]?.geometry;
+    if (!Array.isArray(geom) || geom.length === 0) continue;
+    if (geom.length === 1) continue;
+
+    const segCum = computeRouteCumulativeDistancesKm(geom);
+    let segBestDistSqM = Infinity;
+    let segBestLocalKm = 0;
+
+    for (let i = 0; i < geom.length - 1; i++) {
+      const a = geom[i];
+      const b = geom[i + 1];
+      const ax = (a.lng - lng) * metersPerDegLng;
+      const ay = (a.lat - lat) * metersPerDegLat;
+      const bx = (b.lng - lng) * metersPerDegLng;
+      const by = (b.lat - lat) * metersPerDegLat;
+      const abx = bx - ax;
+      const aby = by - ay;
+      const abLenSq = abx * abx + aby * aby;
+      let t = 0;
+      if (abLenSq > 1e-9) {
+        t = Math.max(0, Math.min(1, -(ax * abx + ay * aby) / abLenSq));
+      }
+      const px = ax + t * abx;
+      const py = ay + t * aby;
+      const distSqM = px * px + py * py;
+      if (distSqM < segBestDistSqM) {
+        segBestDistSqM = distSqM;
+        segBestLocalKm = segCum[i] + t * (segCum[i + 1] - segCum[i]);
+      }
+    }
+
+    const globalKm = accKm + segBestLocalKm;
+    if (segBestDistSqM < bestDistSqM) {
+      if (bestSegmentIdx !== -1) {
+        secondBestDistSqM = bestDistSqM;
+      }
+      bestDistSqM = segBestDistSqM;
+      bestKm = globalKm;
+      bestSegmentIdx = sIdx;
+    } else if (segBestDistSqM < secondBestDistSqM) {
+      secondBestDistSqM = segBestDistSqM;
+    }
+
+    accKm += segCum[segCum.length - 1] || 0;
+  }
+
+  const nearestM = Number.isFinite(bestDistSqM) ? Math.sqrt(bestDistSqM) : 0;
+  const secondM = Number.isFinite(secondBestDistSqM) ? Math.sqrt(secondBestDistSqM) : Infinity;
+  const isAmbiguous = Number.isFinite(secondM) && Math.abs(secondM - nearestM) <= 25;
+
+  return {
+    distanceKm: bestKm,
+    nearestMeters: nearestM,
+    isAmbiguous,
+  };
+}
+
 /**
  * Resolves a photo sign's assigned distance along the route in km.
  * Uses explicit `routeDistanceKm` if present, otherwise projects its GPS coordinates onto the route.
@@ -429,7 +527,7 @@ export function buildScenePhotoSchedule(params: {
 
   const candidates = signs
     .map((sign, originalIndex) => ({ sign, originalIndex }))
-    .filter(({ sign }) => sign.style === 'photo' && Boolean(sign.photoUrl))
+    .filter(({ sign }) => (sign.style === 'photo' ? Boolean(sign.photoUrl) : true))
     .map(({ sign, originalIndex }) => {
       const routeDistanceKm = resolvePhotoRouteDistanceKm(
         sign,

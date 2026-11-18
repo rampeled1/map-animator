@@ -262,11 +262,27 @@ export interface CameraBlock {
   easing?: 'linear' | 'easeInOutQuad' | 'smooth';
 }
 
+export type TitleFontId =
+  | 'jakarta'
+  | 'inter'
+  | 'bebas'
+  | 'playfair'
+  | 'caveat'
+  | 'jetbrains';
+
 export interface OverlayConfig {
   title?: string;
   subtitle?: string;
   titleX?: number; // Position percentage within video frame (0 to 100)
   titleY?: number; // Position percentage within video frame (0 to 100)
+  titleScale?: number; // 0.6 to 2.0 (default 1.0)
+  titleFont?: TitleFontId; // Default 'jakarta'
+  titleColor?: string; // Hex color (default '#FFFFFF')
+  stopLabelOpacity?: number; // 0.1 to 1.0 (default 1.0)
+  stopLabelScale?: number; // 0.6 to 1.6 (default 1.0)
+  infoCardOpacity?: number; // 0.1 to 1.0 (default 1.0)
+  infoCardScale?: number; // 0.6 to 1.6 (default 1.0)
+  showPhotoLabels?: boolean; // Global photo label visibility (default true)
   showDistance: boolean;
   showAltitude: boolean;
   showSpeed: boolean;
@@ -313,6 +329,7 @@ export interface CameraSettings {
   preset: CameraModePreset;
   // Advanced overrides (optional — only written when user changes them)
   zoom?: number;
+  wholeTourZoomOffset?: number; // -4.0 to 0.0 (0.0 = max safe fitted zoom)
   pitch?: number;
   bearing?: number;
   smoothness?: number; // 0–1, default 0.5
@@ -334,6 +351,11 @@ export interface MapProject {
   size: 480 | 720 | 1080 | 1440 | 2160;
   fps: 24 | 25 | 30 | 50 | 60; // Oct 18: 50 fps export
   includeMapCredit?: boolean; // Oct 30: Toggle map credit in video
+  mapCredit?: {
+    text?: string;
+    textColor?: string;
+    backgroundColor?: string;
+  };
   routes?: CanonicalRoute[]; // Canonical route array (length === 1 in Schema v2)
   scenes: Scene[];
 }

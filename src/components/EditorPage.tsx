@@ -62,20 +62,36 @@ import {
   buildStopLabelDescriptors,
   drawStopPinAndLabelOnCanvas,
 } from '../utils/stopLabels';
+import {
+  ensureTitleFontLoaded,
+  drawTitleOverlayOnCanvas,
+  drawInfoCardOnCanvas,
+  buildInfoCardTelemetryText,
+  drawPhotoBadgesOnCanvas,
+  drawSignCardOnCanvas,
+  drawMapCreditOnCanvas,
+} from '../utils/overlayVisuals';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
 import {
   startCanvasRecording,
-  getExportDimensions,
+  getLogicalExportStageSize,
+  getExportPixelRatio,
   resolveExportSceneAtTime,
 } from '../utils/videoRecorder';
 import {
   buildScenePhotoSchedule,
   evaluatePhotoPresentationAtTime,
   computePhotoLayout,
+  formatPhotoDistanceKm,
 } from '../utils/photoTimeline';
 import { notify, dismissNotification } from '../utils/notificationStore';
-import { mapPresetToCameraBlocks, shortestAngularDiff } from '../utils/cameraPresetMapper';
+import {
+  mapPresetToCameraBlocks,
+  shortestAngularDiff,
+  FLY_ALONG_DEFAULT_ZOOM,
+  clampFlyAlongZoom,
+} from '../utils/cameraPresetMapper';
 import { getSmoothSnakePath } from '../utils/snakePathInterpolation';
 import {
   PRIMARY_THEMES,
@@ -375,7 +391,14 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     initialPreset === 'fly_along' ? 'heading' : 'north'
   );
   const [rotateOffset, setRotateOffset] = useState<number>(0);
-  const [followZoom, setFollowZoom] = useState(initialPreset === 'fly_along' ? 12 : 8);
+  const [followZoom, setFollowZoom] = useState(() => {
+    const raw = project.cameraSettings?.zoom;
+    if (initialPreset === 'fly_along') return clampFlyAlongZoom(raw);
+    return raw ?? 8;
+  });
+  const [wholeTourZoomOffset, setWholeTourZoomOffset] = useState(
+    project.cameraSettings?.wholeTourZoomOffset ?? 0
+  );
   const [tilt, setTilt] = useState(initialPreset === 'fly_along' ? 50 : (initialPreset === 'whole_tour' ? 10 : 0));
   const [lookAhead] = useState(0.15);
   const [distanceKm, setDistanceKm] = useState<number>(2.3);
@@ -391,6 +414,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   const [exportSceneTime, setExportSceneTime] = useState(0);
   const [exportConfig, setExportConfig] = useState<{
     aspectRatio: AspectRatioOption;
+    size: 480 | 720 | 1080 | 1440 | 2160;
     renderAllScenes: boolean;
     initialSceneIndex: number;
     durationSec: number;
@@ -843,13 +867,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
   const uiMode = project.uiMode || 'simple';
   const activeRoute = projectRoutes[0];
-  const handleSetUIMode = (mode: 'simple' | 'advanced') => {
-    onUpdateProject((prev) => ({
-      ...prev,
-      uiMode: mode,
-      updatedAt: Date.now(),
-    }));
-  };
 
   const steps: { id: StepId; label: string; num: number }[] = [
     { id: 'route', label: 'Route', num: 1 },
@@ -1616,7 +1633,13 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     if (activeCameraBlock) {
       if (activeCameraBlock.kind) setCameraMode(activeCameraBlock.kind);
       if (activeCameraBlock.pitch !== undefined) setTilt(activeCameraBlock.pitch);
-      if (activeCameraBlock.zoom !== undefined) setFollowZoom(activeCameraBlock.zoom);
+      if (activeCameraBlock.zoom !== undefined) {
+        setFollowZoom(
+          cameraPreset === 'fly_along' || activeCameraBlock.followOrient === 'heading'
+            ? clampFlyAlongZoom(activeCameraBlock.zoom)
+            : activeCameraBlock.zoom
+        );
+      }
       if (activeCameraBlock.rotateOffset !== undefined) setRotateOffset(activeCameraBlock.rotateOffset);
       if (activeCameraBlock.followOrient !== undefined) setFollowOrient(activeCameraBlock.followOrient);
       if (activeCameraBlock.distanceKm !== undefined) setDistanceKm(activeCameraBlock.distanceKm);
@@ -1656,7 +1679,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       setCameraMode('follow');
       setFollowOrient('heading');
       setTilt(50);
-      setFollowZoom(12);
+      setFollowZoom(FLY_ALONG_DEFAULT_ZOOM);
     } else if (preset === 'follow_north_up') {
       setCameraMode('follow');
       setFollowOrient('north');
@@ -1667,6 +1690,43 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       setCameraMode('still');
       setTilt(10);
     }
+  };
+
+  const handleSetFollowZoom = (zoom: number) => {
+    const clampedZoom = cameraPreset === 'fly_along' ? clampFlyAlongZoom(zoom) : zoom;
+    setFollowZoom(clampedZoom);
+    onUpdateProject((prev) => ({
+      ...prev,
+      cameraSettings: {
+        preset: prev.cameraPreset || 'whole_tour',
+        ...prev.cameraSettings,
+        zoom: clampedZoom,
+      },
+      updatedAt: Date.now(),
+      scenes: prev.scenes.map((s, idx) =>
+        idx === activeSceneIndex
+          ? {
+              ...s,
+              cameraBlocks: s.cameraBlocks.map((cb) =>
+                cb.kind === 'follow' ? { ...cb, zoom: clampedZoom } : cb
+              ),
+            }
+          : s
+      ),
+    }));
+  };
+
+  const handleSetWholeTourZoomOffset = (offset: number) => {
+    setWholeTourZoomOffset(offset);
+    onUpdateProject((prev) => ({
+      ...prev,
+      cameraSettings: {
+        preset: prev.cameraPreset || 'whole_tour',
+        ...prev.cameraSettings,
+        wholeTourZoomOffset: offset,
+      },
+      updatedAt: Date.now(),
+    }));
   };
 
   const handleSetAspectRatio = (newAspect: AspectRatioOption) => {
@@ -1816,6 +1876,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     setRenderStatus('Preparing export renderer...');
     setExportConfig({
       aspectRatio,
+      size: project.size || 1080,
       renderAllScenes: multiScene,
       initialSceneIndex: initialSceneIdx,
       durationSec: totalDurationSec,
@@ -1865,7 +1926,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         isSeek: true,
       });
       setRenderStatus('Loading sharp map tiles & terrain...');
-      await exportMapViewerRef.current?.waitForExportReady?.(15000);
+      await Promise.all([
+        exportMapViewerRef.current?.waitForExportReady?.(15000),
+        ...scenesSnapshot.map((sc) => ensureTitleFontLoaded(sc.overlays?.titleFont)),
+      ]);
     } catch (err) {
       exportPreparingRef.current = false;
       if (exportSessionIdRef.current !== sessionId || !isMountedRef.current) return;
@@ -1921,6 +1985,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         durationSec: cfg.durationSec,
         fps: cfg.fps,
         aspectRatio: cfg.aspectRatio,
+        size: cfg.size,
         onFrame: (elapsedSec, dtSec, rafTime) => {
           if (exportSessionIdRef.current !== sessionId) return;
           const resolved = resolveExportSceneAtTime(
@@ -1959,35 +2024,81 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           if (exportSessionIdRef.current !== sessionId) return;
           const expFrame = { x: 0, y: 0, width, height };
           const expScale = Math.min(width, height) / 1080 || 1;
-          const stopDescriptors = buildStopLabelDescriptors(
-            projectRef.current.routes?.[0]?.stops || []
-          );
-          for (const desc of stopDescriptors) {
-            const pt = exportMapViewerRef.current?.getProjectedPoint?.(desc.lng, desc.lat);
-            if (pt) {
-              drawStopPinAndLabelOnCanvas(ctx, desc, pt.x, pt.y, expScale, expFrame);
-            }
-          }
-
+          const logicalDims = getLogicalExportStageSize(cfg.aspectRatio, cfg.size);
+          const projScaleX = logicalDims.width > 0 ? width / logicalDims.width : 1;
+          const projScaleY = logicalDims.height > 0 ? height / logicalDims.height : 1;
           const resolved = resolveExportSceneAtTime(
             scenesSnapshot,
             elapsedSec,
             cfg.renderAllScenes,
             cfg.initialSceneIndex
           );
+          const expScene = scenesSnapshot[resolved.sceneIndex];
+
+          const stopDescriptors = buildStopLabelDescriptors(
+            projectRef.current.routes?.[0]?.stops || []
+          );
+          for (const desc of stopDescriptors) {
+            const pt = exportMapViewerRef.current?.getProjectedPoint?.(desc.lng, desc.lat);
+            if (pt) {
+              drawStopPinAndLabelOnCanvas(
+                ctx,
+                desc,
+                pt.x * projScaleX,
+                pt.y * projScaleY,
+                expScale,
+                expFrame,
+                expScene?.overlays?.stopLabelScale ?? 1.0,
+                expScene?.overlays?.stopLabelOpacity ?? 1.0
+              );
+            }
+          }
+
+          drawTitleOverlayOnCanvas(ctx, expScene?.overlays, expFrame, expScale);
+
+          if (projectRef.current.includeMapCredit !== false) {
+            drawMapCreditOnCanvas(ctx, expFrame, expScale, projectRef.current.mapCredit);
+          }
+
+          if (
+            expScene?.overlays?.showDistance ||
+            expScene?.overlays?.showAltitude ||
+            expScene?.overlays?.showSpeed ||
+            expScene?.overlays?.showClimbDescent
+          ) {
+            const exportRouteProgress = resolveSceneRouteDistanceProgress(
+              resolved.sceneIndex,
+              resolved.localTime,
+              exportPrecomputedTimeline,
+              scenesSnapshot
+            );
+            const hudText = buildInfoCardTelemetryText({
+              overlays: expScene.overlays,
+              distanceKm: exportRouteSnapshot?.stats?.distanceKm ?? totalPreviewDistanceKm,
+              avgSpeedKmh: exportRouteSnapshot?.stats?.avgSpeedKmh,
+              progressRatio: exportRouteProgress,
+            });
+            drawInfoCardOnCanvas(ctx, hudText, expScene.overlays, expFrame, expScale);
+          }
+
           const schedule = exportSceneSchedules[resolved.sceneIndex];
           const presentation = evaluatePhotoPresentationAtTime(schedule, resolved.localTime);
           if (!presentation) return;
 
           const sign = presentation.item.sign;
-          const img = decodedPhotoImages.get(sign.id);
-          if (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
+          const isPhotoSign = sign.style === 'photo';
+          const img = isPhotoSign ? decodedPhotoImages.get(sign.id) : undefined;
+          if (isPhotoSign && (!img || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0)) {
+            return;
+          }
 
-          const expScene = scenesSnapshot[resolved.sceneIndex];
           const frame = expFrame;
           const scale = expScale;
-          const anchorPos =
+          const rawAnchor =
             exportMapViewerRef.current?.getProjectedPoint?.(sign.lng, sign.lat) ?? null;
+          const anchorPos = rawAnchor
+            ? { x: rawAnchor.x * projScaleX, y: rawAnchor.y * projScaleY }
+            : null;
 
           const layout = computePhotoLayout({
             presentation,
@@ -1995,7 +2106,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             scale,
             hasCompass: Boolean(expScene?.overlays?.showCompass),
             cameraPreset,
-            imageAspectRatio: img.naturalWidth / img.naturalHeight,
+            imageAspectRatio: img ? img.naturalWidth / img.naturalHeight : 1,
             anchorPos,
           });
 
@@ -2037,27 +2148,52 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             ctx.restore();
           }
 
-          const cardX = layout.centerX - layout.width / 2;
-          const cardY = layout.centerY - layout.height / 2;
-          const r = layout.cornerRadius;
+          if (isPhotoSign && img) {
+            const cardX = layout.centerX - layout.width / 2;
+            const cardY = layout.centerY - layout.height / 2;
+            const r = layout.cornerRadius;
 
-          ctx.beginPath();
-          ctx.roundRect(cardX, cardY, layout.width, layout.height, r);
-          ctx.fillStyle = '#ffffff';
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = '#1b1f24';
-          ctx.stroke();
+            ctx.beginPath();
+            ctx.roundRect(cardX, cardY, layout.width, layout.height, r);
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#1b1f24';
+            ctx.stroke();
 
-          const pad = Math.max(3, 4 * scale);
-          const imgW = Math.max(4, layout.width - pad * 2);
-          const imgH = Math.max(4, layout.height - pad * 2);
-          ctx.save();
-          ctx.beginPath();
-          ctx.roundRect(cardX + pad, cardY + pad, imgW, imgH, Math.max(3, r - 2));
-          ctx.clip();
-          ctx.drawImage(img, cardX + pad, cardY + pad, imgW, imgH);
-          ctx.restore();
+            const pad = Math.max(3, 4 * scale);
+            const imgW = Math.max(4, layout.width - pad * 2);
+            const imgH = Math.max(4, layout.height - pad * 2);
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(cardX + pad, cardY + pad, imgW, imgH, Math.max(3, r - 2));
+            ctx.clip();
+            ctx.drawImage(img, cardX + pad, cardY + pad, imgW, imgH);
+            ctx.restore();
+
+            drawPhotoBadgesOnCanvas(ctx, {
+              cardX,
+              cardY,
+              cardWidth: layout.width,
+              cardHeight: layout.height,
+              pad,
+              scale,
+              distanceLabel: formatPhotoDistanceKm(presentation.item.routeDistanceKm),
+              photoLabel: sign.text,
+              showPhotoLabels: expScene?.overlays?.showPhotoLabels !== false,
+            });
+          } else {
+            drawSignCardOnCanvas(ctx, {
+              centerX: layout.centerX,
+              centerY: layout.centerY,
+              scale,
+              opacity: layout.opacity,
+              signStyle: sign.style,
+              distanceLabel: formatPhotoDistanceKm(presentation.item.routeDistanceKm),
+              signLabel: sign.text,
+              showPhotoLabels: expScene?.overlays?.showPhotoLabels !== false,
+            });
+          }
           ctx.restore();
         },
         onProgress: (p, status) => {
@@ -2162,6 +2298,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           onSetDuration={handleSetDuration}
           cameraPreset={cameraPreset}
           onSetCameraPreset={handleSetCameraPreset}
+          followZoom={followZoom}
+          onSetFollowZoom={handleSetFollowZoom}
+          wholeTourZoomOffset={wholeTourZoomOffset}
+          onSetWholeTourZoomOffset={handleSetWholeTourZoomOffset}
           activeFreeDrawSegment={activeFreeDrawSegment}
           onSetActiveFreeDrawSegment={setActiveFreeDrawSegment}
           onFinalizeFreeSegment={finalizeFreeModeDrawing}
@@ -2296,7 +2436,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                 </button>
               ))}
 
-              {uiMode === 'advanced' && (mapLabels || regions) && (
+              {(mapLabels || regions) && (
                 <div className="p-3 rounded-xl bg-[#1e293b] border border-slate-700 flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-200">Names in</span>
                   <select
@@ -2514,6 +2654,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             onReorderSigns={handleReorderSigns}
             selectedSignId={selectedPhotoSignId}
             onSelectSign={setSelectedPhotoSignId}
+            showPhotoLabels={activeScene.overlays?.showPhotoLabels !== false}
+            onTogglePhotoLabels={(show) =>
+              handleUpdateOverlays({ ...activeScene.overlays, showPhotoLabels: show })
+            }
             onNext={() => setCurrentStep('overlays')}
           />
         )}
@@ -2623,25 +2767,122 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                   </div>
                 </div>
 
-                {/* Simple Summary Card */}
-                <div className="p-4 rounded-xl bg-[#1e293b]/80 border border-slate-700/80 space-y-2.5">
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-400">Video Format</span>
-                    <span className="font-mono font-bold text-teal-400">{aspectRatio}</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-400">Video Length</span>
-                    <span className="font-mono font-bold text-slate-200">{duration} seconds</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-400">Quality</span>
-                    <span className="font-mono font-bold text-slate-200">
-                      {project.size}p · {project.fps} fps
-                    </span>
+                {/* Section 2 — Quality and Frame Rate */}
+                <div className="p-3.5 rounded-xl bg-[#1e293b]/70 border border-slate-700/80 space-y-2.5">
+                  <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
+                    Quality & Frame Rate
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold text-slate-400 block">
+                        Resolution
+                      </label>
+                      <select
+                        aria-label="Export resolution"
+                        value={project.size || 1080}
+                        onChange={(e) =>
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            size: Number(e.target.value) as any,
+                            updatedAt: Date.now(),
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0f172a] border border-slate-700 text-xs text-slate-100 focus:border-teal-400 focus:outline-none"
+                      >
+                        <option value={480}>480p</option>
+                        <option value={720}>720p HD</option>
+                        <option value={1080}>1080p Full HD</option>
+                        <option value={1440}>2K QHD (1440p)</option>
+                        <option value={2160}>4K UHD (2160p)</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold text-slate-400 block">
+                        Frame rate
+                      </label>
+                      <select
+                        aria-label="Export frame rate"
+                        value={project.fps}
+                        onChange={(e) =>
+                          onUpdateProject((prev) => ({
+                            ...prev,
+                            fps: Number(e.target.value) as any,
+                            updatedAt: Date.now(),
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0f172a] border border-slate-700 text-xs text-slate-100 focus:border-teal-400 focus:outline-none"
+                      >
+                        <option value={24}>24 fps</option>
+                        <option value={25}>25 fps</option>
+                        <option value={30}>30 fps</option>
+                        <option value={50}>50 fps</option>
+                        <option value={60}>60 fps</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 
-                {/* Primary Create My Video CTA */}
+                {/* Section 3 — Multi-Scene and Map Credit */}
+                <div className="p-3.5 rounded-xl bg-[#1e293b]/70 border border-slate-700/80 space-y-3">
+                  <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
+                    {project.scenes.length > 1 ? 'Multi-Scene & Map Credit' : 'Map Credit'}
+                  </span>
+
+                  {project.scenes.length > 1 && (
+                    <label className="flex items-center justify-between text-xs text-slate-200 cursor-pointer">
+                      <span>All scenes in one video</span>
+                      <input
+                        type="checkbox"
+                        checked={renderAllScenes}
+                        onChange={(e) => setRenderAllScenes(e.target.checked)}
+                        className="accent-teal-500 w-4 h-4 p-0 border-0 bg-transparent rounded cursor-pointer"
+                      />
+                    </label>
+                  )}
+
+                  <div className="p-2.5 rounded-lg bg-[#0f172a] border border-slate-800 space-y-1.5">
+                    <div className="flex justify-between items-center text-[10px] text-slate-400">
+                      <span>Publish Attribution Credit:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(
+                            'Map data © OpenStreetMap contributors, MapLibre'
+                          );
+                          setCreditCopied(true);
+                          setTimeout(() => setCreditCopied(false), 2000);
+                        }}
+                        className="text-teal-400 font-semibold hover:underline cursor-pointer"
+                      >
+                        {creditCopied ? 'Copied!' : 'Copy credit'}
+                      </button>
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-300 select-all">
+                      Map data © OpenStreetMap contributors, MapLibre
+                    </div>
+                  </div>
+                </div>
+
+                {/* Section 4 — Export Summary & Action */}
+                <div className="p-3.5 rounded-xl bg-[#1e293b]/80 border border-slate-700/80 space-y-2">
+                  <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
+                    Export Summary
+                  </span>
+                  <div className="grid grid-cols-2 gap-y-1.5 text-xs">
+                    <span className="text-slate-400">Format</span>
+                    <span className="font-mono font-bold text-teal-400 text-right">{aspectRatio}</span>
+                    <span className="text-slate-400">Duration</span>
+                    <span className="font-mono font-bold text-slate-200 text-right">{duration}s</span>
+                    <span className="text-slate-400">Resolution</span>
+                    <span className="font-mono font-bold text-slate-200 text-right">
+                      {project.size === 1440 ? '2K (1440p)' : project.size === 2160 ? '4K (2160p)' : `${project.size || 1080}p`}
+                    </span>
+                    <span className="text-slate-400">Frame rate</span>
+                    <span className="font-mono font-bold text-slate-200 text-right">{project.fps} fps</span>
+                  </div>
+                </div>
+
                 <button
                   type="button"
                   disabled={isRendering || projectRoutes.every((r) => r.points.length === 0)}
@@ -2651,105 +2892,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                   <Download className="w-4 h-4" />
                   <span>{isRendering ? 'Creating video...' : 'Create my video!'}</span>
                 </button>
-
-                {uiMode === 'advanced' && (
-                  <div className="space-y-4 pt-3 border-t border-slate-800">
-                    <div className="group">
-                      <div className="group-title">Resolution</div>
-                      <select
-                        value={project.size}
-                        onChange={(e) =>
-                          onUpdateProject((prev) => ({
-                            ...prev,
-                            size: Number(e.target.value) as any,
-                            updatedAt: Date.now(),
-                          }))
-                        }
-                        className="field"
-                      >
-                        <option value={480}>480p</option>
-                        <option value={720}>720p HD</option>
-                        <option value={1080}>1080p Full HD (Recommended)</option>
-                        <option value={1440}>1440p 2K</option>
-                        <option value={2160}>2160p 4K</option>
-                      </select>
-                    </div>
-
-                    <div className="group">
-                      <div className="group-title">Frame rate</div>
-                      <select
-                        value={project.fps}
-                        onChange={(e) =>
-                          onUpdateProject((prev) => ({
-                            ...prev,
-                            fps: Number(e.target.value) as any,
-                            updatedAt: Date.now(),
-                          }))
-                        }
-                        className="field"
-                      >
-                        <option value={24}>24 fps (Cinema)</option>
-                        <option value={25}>25 fps (PAL)</option>
-                        <option value={30}>30 fps (Standard)</option>
-                        <option value={50}>50 fps (European Broadcast / PAL HD)</option>
-                        <option value={60}>60 fps (Smooth 60fps)</option>
-                      </select>
-                    </div>
-
-                    {project.scenes.length > 1 && (
-                      <div className="group space-y-1">
-                        <div className="group-title">Multi-scene video</div>
-                        <label className="toggle">
-                          All scenes in one video
-                          <input
-                            type="checkbox"
-                            checked={renderAllScenes}
-                            onChange={(e) => setRenderAllScenes(e.target.checked)}
-                          />
-                        </label>
-                      </div>
-                    )}
-
-                    <div className="group space-y-2">
-                      <div className="group-title">Map Credit</div>
-                      <label className="toggle">
-                        Include map credit in video
-                        <input
-                          type="checkbox"
-                          checked={project.includeMapCredit ?? true}
-                          onChange={(e) =>
-                            onUpdateProject((prev) => ({
-                              ...prev,
-                              includeMapCredit: e.target.checked,
-                              updatedAt: Date.now(),
-                            }))
-                          }
-                        />
-                      </label>
-                      <div className="p-2.5 rounded-lg bg-[#1e293b] border border-slate-700 space-y-1.5">
-                        <div className="flex justify-between items-center text-[10px] text-slate-400">
-                          <span>Publish Attribution Credit:</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(
-                                'Map data © OpenStreetMap contributors, MapLibre'
-                              );
-                              setCreditCopied(true);
-                              setTimeout(() => setCreditCopied(false), 2000);
-                            }}
-                            className="text-teal-400 font-semibold hover:underline"
-                          >
-                            {creditCopied ? 'Copied!' : 'Copy credit'}
-                          </button>
-                        </div>
-                        <div className="p-1.5 bg-[#0f172a] rounded font-mono text-[10px] text-slate-300 select-all border border-slate-800">
-                          Map data © OpenStreetMap contributors, MapLibre
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </aside>
             )}
     </>
@@ -2790,32 +2932,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {/* Compact Simple / Advanced Toggle */}
-            <div className="flex items-center bg-[#0f172a] border border-slate-700 rounded-lg p-0.5 text-[10px]">
-              <button
-                type="button"
-                onClick={() => handleSetUIMode('simple')}
-                className={`px-1.5 py-1 rounded font-bold transition-all min-h-[28px] ${
-                  uiMode === 'simple'
-                    ? 'bg-teal-500 text-slate-950'
-                    : 'text-slate-400'
-                }`}
-              >
-                Simple
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetUIMode('advanced')}
-                className={`px-1.5 py-1 rounded font-bold transition-all min-h-[28px] ${
-                  uiMode === 'advanced'
-                    ? 'bg-teal-500 text-slate-950'
-                    : 'text-slate-400'
-                }`}
-              >
-                Adv
-              </button>
-            </div>
-
             {/* Compact Aspect Ratio */}
             <select
               value={project.aspect}
@@ -3016,34 +3132,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           </div>
 
           <div className="stepbar-right flex items-center space-x-2 xl:space-x-3 shrink-0">
-            {/* Simple Mode vs Advanced Mode Toggle */}
-            <div className="flex items-center bg-[#0f172a] border border-slate-700 rounded-lg p-0.5 text-[11px]">
-              <button
-                type="button"
-                onClick={() => handleSetUIMode('simple')}
-                className={`px-2 xl:px-2.5 py-1 rounded-md font-semibold transition-all cursor-pointer ${
-                  uiMode === 'simple'
-                    ? 'bg-teal-500 text-slate-950 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title="Simple Mode: Easy travel video maker"
-              >
-                ✨ Simple
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetUIMode('advanced')}
-                className={`px-2 xl:px-2.5 py-1 rounded-md font-semibold transition-all cursor-pointer ${
-                  uiMode === 'advanced'
-                    ? 'bg-teal-500 text-slate-950 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-                title="Advanced Mode: Full camera, route, map and rendering controls"
-              >
-                ⚙️ Advanced
-              </button>
-            </div>
-
             <button
               type="button"
               onClick={() => setHelpOpen(true)}
@@ -3211,6 +3299,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             followOrient={followOrient}
             rotateOffset={rotateOffset}
             followZoom={followZoom}
+            wholeTourZoomOffset={wholeTourZoomOffset}
             tilt={tilt}
             lookAhead={lookAhead}
             distanceKm={distanceKm}
@@ -3218,6 +3307,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             orbitDirection={orbitDirection}
             cameraBlocks={activeScene.cameraBlocks}
             includeMapCredit={project.includeMapCredit ?? true}
+            mapCredit={project.mapCredit}
             isPlaying={isPlaying}
             fitRouteRequested={fitRouteRequested}
             destinationPreview={destinationPreview}
@@ -3256,7 +3346,8 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       {/* Offscreen Independent Export Renderer (never touches editor camera or playback state) */}
       {isRendering && exportConfig && (() => {
         const expScene = project.scenes[exportSceneIndex] || project.scenes[0];
-        const expDims = getExportDimensions(exportConfig.aspectRatio);
+        const logicalDims = getLogicalExportStageSize(exportConfig.aspectRatio, exportConfig.size);
+        const exportPixelRatio = getExportPixelRatio(exportConfig.aspectRatio, exportConfig.size);
         return (
           <div
             ref={exportStageRef}
@@ -3266,8 +3357,8 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               position: 'fixed',
               left: '-10000px',
               top: 0,
-              width: `${expDims.width}px`,
-              height: `${expDims.height}px`,
+              width: `${logicalDims.width}px`,
+              height: `${logicalDims.height}px`,
               pointerEvents: 'none',
               overflow: 'hidden',
             }}
@@ -3275,6 +3366,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             <MapViewer
               ref={exportMapViewerRef}
               isExport
+              exportPixelRatio={exportPixelRatio}
               onExportReady={handleExportMapReady}
               themeId={expScene.mapThemeId}
               mapLabels={expScene.mapLabels ?? true}
@@ -3302,6 +3394,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               followOrient={followOrient}
               rotateOffset={rotateOffset}
               followZoom={followZoom}
+            wholeTourZoomOffset={wholeTourZoomOffset}
               tilt={tilt}
               lookAhead={lookAhead}
               distanceKm={distanceKm}
@@ -3309,6 +3402,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               orbitDirection={orbitDirection}
               cameraBlocks={expScene.cameraBlocks}
               includeMapCredit={project.includeMapCredit ?? true}
+              mapCredit={project.mapCredit}
               isPlaying={true}
               canonicalRoute={canonicalRoute}
             />

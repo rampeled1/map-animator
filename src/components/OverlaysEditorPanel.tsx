@@ -1,6 +1,19 @@
 import React from 'react';
 import { OverlayConfig } from '../types';
-import { Gauge, Mountain, Compass, Activity, Navigation } from 'lucide-react';
+import { Gauge, Mountain, Compass, Navigation } from 'lucide-react';
+import {
+  TITLE_FONT_OPTIONS,
+  TITLE_COLOR_PALETTE,
+  TITLE_MIN_SCALE,
+  TITLE_MAX_SCALE,
+  INFO_CARD_MIN_SCALE,
+  INFO_CARD_MAX_SCALE,
+  scaleToSliderPos,
+  sliderPosToScale,
+  clampOverlayOpacity,
+  clampOverlayScale,
+  resolveTitleColor,
+} from '../utils/overlayVisuals';
 
 interface OverlaysEditorPanelProps {
   overlays: OverlayConfig;
@@ -55,6 +68,147 @@ export const OverlaysEditorPanel: React.FC<OverlaysEditorPanelProps> = React.mem
               placeholder="e.g. August 2026 · 210 km"
               className="w-full px-3 py-2 rounded-lg bg-[#0f172a] border border-slate-700 focus:border-teal-400 focus:outline-none text-xs text-slate-200 placeholder-slate-500"
             />
+          </div>
+        </div>
+
+        {/* Title Size Slider (60% to 2000%) */}
+        <div className="space-y-2 bg-[#1e293b]/80 p-4 rounded-xl border border-slate-700/80">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase">
+              TITLE SIZE
+            </span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min={Math.round(TITLE_MIN_SCALE * 100)}
+                max={Math.round(TITLE_MAX_SCALE * 100)}
+                step={5}
+                aria-label="Title size percentage"
+                value={Math.round(clampOverlayScale(overlays.titleScale, TITLE_MIN_SCALE, TITLE_MAX_SCALE, 1.0) * 100)}
+                onChange={(e) => {
+                  const pct = parseFloat(e.target.value);
+                  if (!Number.isFinite(pct)) return;
+                  onUpdateOverlays({
+                    ...overlays,
+                    titleScale: clampOverlayScale(pct / 100, TITLE_MIN_SCALE, TITLE_MAX_SCALE, 1.0),
+                  });
+                }}
+                className="w-16 px-1.5 py-0.5 rounded bg-[#0f172a] border border-slate-700 font-mono text-xs text-teal-400 text-right focus:border-teal-400 focus:outline-none"
+              />
+              <span className="font-mono text-xs text-slate-400">%</span>
+            </div>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.005"
+            aria-label="Title size"
+            value={scaleToSliderPos(
+              clampOverlayScale(overlays.titleScale, TITLE_MIN_SCALE, TITLE_MAX_SCALE, 1.0),
+              TITLE_MIN_SCALE,
+              2.0,
+              TITLE_MAX_SCALE
+            )}
+            onChange={(e) =>
+              onUpdateOverlays({
+                ...overlays,
+                titleScale: sliderPosToScale(
+                  parseFloat(e.target.value),
+                  TITLE_MIN_SCALE,
+                  2.0,
+                  TITLE_MAX_SCALE
+                ),
+              })
+            }
+            className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+          />
+          <div className="flex justify-between text-[10px] text-slate-500">
+            <span>60%</span>
+            <span>200%</span>
+            <span>2000%</span>
+          </div>
+        </div>
+
+        {/* Title Font Picker (6 Approved Video Fonts) */}
+        <div className="space-y-2">
+          <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
+            TITLE FONT
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {TITLE_FONT_OPTIONS.map((fontOpt) => {
+              const active = (overlays.titleFont || 'jakarta') === fontOpt.id;
+              return (
+                <button
+                  key={fontOpt.id}
+                  type="button"
+                  onClick={() => onUpdateOverlays({ ...overlays, titleFont: fontOpt.id })}
+                  className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    active
+                      ? 'bg-teal-500/15 border-teal-500 ring-1 ring-teal-500'
+                      : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
+                  }`}
+                >
+                  <strong
+                    className={`text-sm block truncate ${
+                      active ? 'text-teal-400' : 'text-slate-100'
+                    }`}
+                    style={{ fontFamily: fontOpt.fontFamily, fontWeight: fontOpt.weight }}
+                  >
+                    {fontOpt.label}
+                  </strong>
+                  <span className="text-[10px] text-slate-400 truncate block">
+                    {fontOpt.sample}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Title Text Color Palette */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase">
+              TEXT COLOR
+            </span>
+            <span className="font-mono text-[10px] text-slate-400 uppercase">
+              {resolveTitleColor(overlays.titleColor)}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {TITLE_COLOR_PALETTE.map((swatch) => {
+              const currentHex = resolveTitleColor(overlays.titleColor).toUpperCase();
+              const active = currentHex === swatch.hex.toUpperCase();
+              return (
+                <button
+                  key={swatch.hex}
+                  type="button"
+                  title={swatch.label}
+                  aria-label={`Title color ${swatch.label}`}
+                  onClick={() => onUpdateOverlays({ ...overlays, titleColor: swatch.hex })}
+                  className={`w-7 h-7 rounded-full border transition-all cursor-pointer ${
+                    active
+                      ? 'ring-2 ring-teal-400 ring-offset-2 ring-offset-[#0f172a] scale-110 border-white'
+                      : 'border-white/25 hover:scale-105'
+                  }`}
+                  style={{ backgroundColor: swatch.hex }}
+                />
+              );
+            })}
+            <label
+              title="Custom color"
+              className="w-7 h-7 rounded-full border border-dashed border-slate-500 hover:border-teal-400 flex items-center justify-center cursor-pointer overflow-hidden bg-[#1e293b]"
+            >
+              <input
+                type="color"
+                aria-label="Custom title color"
+                value={resolveTitleColor(overlays.titleColor)}
+                onChange={(e) => onUpdateOverlays({ ...overlays, titleColor: e.target.value })}
+                className="opacity-0 w-0 h-0 absolute"
+              />
+              <span className="text-[10px] font-bold text-slate-300">+</span>
+            </label>
           </div>
         </div>
 
@@ -138,13 +292,6 @@ export const OverlaysEditorPanel: React.FC<OverlaysEditorPanelProps> = React.mem
       checked: overlays.showAltitude,
     },
     {
-      key: 'showElevationProfile' as const,
-      label: 'Hill Graph',
-      desc: 'Draws the up-and-down profile',
-      icon: <Activity className="w-4 h-4 text-teal-400" />,
-      checked: overlays.showElevationProfile,
-    },
-    {
       key: 'showCompass' as const,
       label: 'Compass',
       desc: 'Shows which way is North',
@@ -200,6 +347,141 @@ export const OverlaysEditorPanel: React.FC<OverlaysEditorPanelProps> = React.mem
             </div>
           </button>
         ))}
+      </div>
+
+      {/* Info Card Appearance (Independent Transparency & Size) */}
+      <div className="space-y-3 bg-[#1e293b]/80 p-3.5 rounded-xl border border-slate-700/80">
+        <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
+          INFO CARD APPEARANCE
+        </span>
+
+        <div className="space-y-1">
+          <div className="flex justify-between text-slate-300">
+            <span>Transparency</span>
+            <span className="font-mono text-teal-400">
+              {Math.round(clampOverlayOpacity(overlays.infoCardOpacity, 1.0) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min="0.1"
+            max="1.0"
+            step="0.05"
+            aria-label="Info card transparency"
+            value={clampOverlayOpacity(overlays.infoCardOpacity, 1.0)}
+            onChange={(e) =>
+              onUpdateOverlays({ ...overlays, infoCardOpacity: parseFloat(e.target.value) })
+            }
+            className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex justify-between items-center text-slate-300">
+            <span>Size</span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min={Math.round(INFO_CARD_MIN_SCALE * 100)}
+                max={Math.round(INFO_CARD_MAX_SCALE * 100)}
+                step={5}
+                aria-label="Info card size percentage"
+                value={Math.round(
+                  clampOverlayScale(overlays.infoCardScale, INFO_CARD_MIN_SCALE, INFO_CARD_MAX_SCALE, 1.0) * 100
+                )}
+                onChange={(e) => {
+                  const pct = parseFloat(e.target.value);
+                  if (!Number.isFinite(pct)) return;
+                  onUpdateOverlays({
+                    ...overlays,
+                    infoCardScale: clampOverlayScale(pct / 100, INFO_CARD_MIN_SCALE, INFO_CARD_MAX_SCALE, 1.0),
+                  });
+                }}
+                className="w-16 px-1.5 py-0.5 rounded bg-[#0f172a] border border-slate-700 font-mono text-xs text-teal-400 text-right focus:border-teal-400 focus:outline-none"
+              />
+              <span className="font-mono text-xs text-slate-400">%</span>
+            </div>
+          </div>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.005"
+            aria-label="Info card size"
+            value={scaleToSliderPos(
+              clampOverlayScale(overlays.infoCardScale, INFO_CARD_MIN_SCALE, INFO_CARD_MAX_SCALE, 1.0),
+              INFO_CARD_MIN_SCALE,
+              1.6,
+              INFO_CARD_MAX_SCALE
+            )}
+            onChange={(e) =>
+              onUpdateOverlays({
+                ...overlays,
+                infoCardScale: sliderPosToScale(
+                  parseFloat(e.target.value),
+                  INFO_CARD_MIN_SCALE,
+                  1.6,
+                  INFO_CARD_MAX_SCALE
+                ),
+              })
+            }
+            className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+          />
+          <div className="flex justify-between text-[10px] text-slate-500">
+            <span>60%</span>
+            <span>160%</span>
+            <span>1600%</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Stop Labels Appearance (Independent Transparency & Size) */}
+      <div className="space-y-3 bg-[#1e293b]/80 p-3.5 rounded-xl border border-slate-700/80">
+        <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
+          STOP LABELS APPEARANCE
+        </span>
+
+        <div className="space-y-1">
+          <div className="flex justify-between text-slate-300">
+            <span>Transparency</span>
+            <span className="font-mono text-teal-400">
+              {Math.round(clampOverlayOpacity(overlays.stopLabelOpacity, 1.0) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min="0.1"
+            max="1.0"
+            step="0.05"
+            aria-label="Stop labels transparency"
+            value={clampOverlayOpacity(overlays.stopLabelOpacity, 1.0)}
+            onChange={(e) =>
+              onUpdateOverlays({ ...overlays, stopLabelOpacity: parseFloat(e.target.value) })
+            }
+            className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex justify-between text-slate-300">
+            <span>Size</span>
+            <span className="font-mono text-teal-400">
+              {Math.round(clampOverlayScale(overlays.stopLabelScale, 0.6, 1.6, 1.0) * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min="0.6"
+            max="1.6"
+            step="0.05"
+            aria-label="Stop labels size"
+            value={clampOverlayScale(overlays.stopLabelScale, 0.6, 1.6, 1.0)}
+            onChange={(e) =>
+              onUpdateOverlays({ ...overlays, stopLabelScale: parseFloat(e.target.value) })
+            }
+            className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+          />
+        </div>
       </div>
 
       {/* Units */}

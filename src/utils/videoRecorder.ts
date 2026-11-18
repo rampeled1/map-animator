@@ -6,10 +6,13 @@
 
 import type { AspectRatioOption, Scene } from '../types/index.ts';
 
+export type ExportResolutionSize = 480 | 720 | 1080 | 1440 | 2160;
+
 export interface RenderOptions {
   durationSec: number;
   fps: number;
   aspectRatio?: AspectRatioOption;
+  size?: ExportResolutionSize;
   onFrame?: (elapsedSec: number, dtSec: number, rafTime: number) => void;
   onDrawOverlay?: (
     ctx: CanvasRenderingContext2D,
@@ -34,15 +37,77 @@ export interface ExportDrawRect {
   dh: number;
 }
 
-export function getExportDimensions(aspectRatio?: AspectRatioOption): { width: number; height: number } {
+export function getExportDimensions(
+  aspectRatio?: AspectRatioOption,
+  size: ExportResolutionSize = 1080
+): { width: number; height: number } {
+  const shortSide =
+    size === 480 || size === 720 || size === 1080 || size === 1440 || size === 2160
+      ? size
+      : 1080;
+  const longSide =
+    shortSide === 480
+      ? 854
+      : shortSide === 720
+      ? 1280
+      : shortSide === 1440
+      ? 2560
+      : shortSide === 2160
+      ? 3840
+      : 1920;
+
   switch (aspectRatio) {
     case '9:16':
-      return { width: 1080, height: 1920 };
+      return { width: shortSide, height: longSide };
     case '1:1':
-      return { width: 1080, height: 1080 };
+      return { width: shortSide, height: shortSide };
     case '16:9':
     default:
-      return { width: 1920, height: 1080 };
+      return { width: longSide, height: shortSide };
+  }
+}
+
+/**
+ * Returns the fixed logical CSS viewport size for the offscreen export MapViewer.
+ * Using a consistent 720p logical stage (or 480p for 480p exports) combined with
+ * `pixelRatio = outputWidth / logicalWidth` ensures MapLibre vector tile labels,
+ * road shields, and `fitBounds` geographic framing match the editor preview across
+ * 1080p, 2K, and 4K exports without shrinking labels or widening the map area.
+ */
+export function getLogicalExportStageSize(
+  aspectRatio?: AspectRatioOption,
+  size: ExportResolutionSize = 1080
+): { width: number; height: number } {
+  const logicalSize: ExportResolutionSize = size === 480 ? 480 : 720;
+  return getExportDimensions(aspectRatio, logicalSize);
+}
+
+/**
+ * Returns the devicePixelRatio multiplier needed so the MapLibre WebGL canvas
+ * renders at exact `getExportDimensions` output pixels from the logical stage.
+ */
+export function getExportPixelRatio(
+  aspectRatio?: AspectRatioOption,
+  size: ExportResolutionSize = 1080
+): number {
+  const out = getExportDimensions(aspectRatio, size);
+  const logical = getLogicalExportStageSize(aspectRatio, size);
+  return logical.width > 0 ? out.width / logical.width : 1;
+}
+
+export function getExportBitrateBps(size: ExportResolutionSize = 1080): number {
+  switch (size) {
+    case 480:
+      return 4_000_000;
+    case 720:
+      return 8_000_000;
+    case 1440:
+      return 22_000_000;
+    case 2160:
+      return 40_000_000;
+    case 1080:
+    default:
+      return 12_000_000;
   }
 }
 
@@ -119,13 +184,19 @@ export function startCanvasRecording(
 
   const fps = options.fps || 30;
   const durationSec = Math.max(0.1, options.durationSec || 1);
-  const { width, height } = getExportDimensions(options.aspectRatio);
+  const exportSize: ExportResolutionSize = options.size || 1080;
+  const { width, height } = getExportDimensions(options.aspectRatio, exportSize);
 
   // Offscreen composite canvas combining WebGL map + SVG overlays
   const compositeCanvas = document.createElement('canvas');
   compositeCanvas.width = width;
   compositeCanvas.height = height;
   const ctx = compositeCanvas.getContext('2d');
+  if (!ctx) {
+    throw new Error(
+      `Your browser could not allocate a ${width}×${height} export canvas. Try closing other tabs or selecting a lower resolution.`
+    );
+  }
 
   let active = true;
   let cancelled = false;
@@ -154,7 +225,7 @@ export function startCanvasRecording(
         const clone = svg.cloneNode(true) as SVGSVGElement;
         // Strip editor-only framing chrome & anchor handles from final exported video
         clone
-          .querySelectorAll('.dim, .frame-outline, .frame-label, .anchor')
+          .querySelectorAll('.dim, .frame-outline, .frame-label, .anchor, [data-testid="draggable-title-hud"]')
           .forEach((el) => el.remove());
         while (clone.firstChild) {
           mergedSvg.appendChild(clone.firstChild);
@@ -187,10 +258,19 @@ export function startCanvasRecording(
     mimeType = 'video/webm';
   }
 
-  const recorder = new MediaRecorder(stream, {
-    mimeType,
-    videoBitsPerSecond: 12_000_000, // 12 Mbps for sharp HD/4K quality
-  });
+  let recorder: MediaRecorder;
+  try {
+    recorder = new MediaRecorder(stream, {
+      mimeType,
+      videoBitsPerSecond: getExportBitrateBps(exportSize),
+    });
+  } catch (err) {
+    stream.getTracks().forEach((track) => track.stop());
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `Your device or browser could not initialize ${exportSize}p (${width}×${height}) video encoding (${detail}). Try 1080p Full HD or a different browser.`
+    );
+  }
 
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => {

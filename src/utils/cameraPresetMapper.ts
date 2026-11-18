@@ -39,19 +39,52 @@ export function computeWholeTourFitPadding(
   };
 }
 
+export const FLY_ALONG_MIN_ZOOM = 10.0;
+export const FLY_ALONG_MAX_ZOOM = 16.0;
+export const FLY_ALONG_DEFAULT_ZOOM = 12.0;
+
+/**
+ * Clamps Fly Along zoom to the safe range [10.0, 16.0] (default 12.0) so the
+ * camera neither gets excessively close to the route nor zooms out too far.
+ */
+export function clampFlyAlongZoom(zoom?: number): number {
+  if (typeof zoom !== 'number' || !Number.isFinite(zoom)) return FLY_ALONG_DEFAULT_ZOOM;
+  return Math.max(
+    FLY_ALONG_MIN_ZOOM,
+    Math.min(FLY_ALONG_MAX_ZOOM, Math.round(zoom * 10) / 10)
+  );
+}
+
+export function clampWholeTourZoomOffset(offset?: number): number {
+  if (typeof offset !== 'number' || !Number.isFinite(offset)) return 0;
+  return Math.max(-4.0, Math.min(0.0, Math.round(offset * 10) / 10));
+}
+
+/**
+ * Computes the safe Whole Route zoom level from the fitted bounds zoom `fitZoom`
+ * and user `zoomOffset` (<= 0). Never exceeds `fitZoom`, ensuring the route is never cropped.
+ */
+export function computeSafeWholeTourZoom(fitZoom: number, zoomOffset?: number): number {
+  const safeFit = Number.isFinite(fitZoom) ? fitZoom : 8;
+  const safeOffset = clampWholeTourZoomOffset(zoomOffset);
+  return Math.max(1.0, Math.min(safeFit, safeFit + safeOffset));
+}
+
 /**
  * Builds a cache key for Whole Tour fitBounds that invalidates whenever the
- * route endpoints, aspect ratio, or frame dimensions change.
+ * route endpoints, aspect ratio, frame dimensions, or zoom offset change.
  */
 export function buildWholeTourFramingKey(
   points: RoutePoint[],
   aspect: string,
-  frame: FrameRect
+  frame: FrameRect,
+  zoomOffset: number = 0
 ): string {
   if (!points || points.length === 0) return '';
   const first = points[0];
   const last = points[points.length - 1];
-  return `${points.length}-${first.lat.toFixed(4)},${first.lng.toFixed(4)}-${last.lat.toFixed(4)},${last.lng.toFixed(4)}-${aspect}-${Math.round(frame.width)}x${Math.round(frame.height)}`;
+  const safeOffset = clampWholeTourZoomOffset(zoomOffset);
+  return `${points.length}-${first.lat.toFixed(4)},${first.lng.toFixed(4)}-${last.lat.toFixed(4)},${last.lng.toFixed(4)}-${aspect}-${Math.round(frame.width)}x${Math.round(frame.height)}-z${safeOffset.toFixed(1)}`;
 }
 
 /**
@@ -111,7 +144,7 @@ export function mapPresetToCameraBlocks(
           followOrient: 'heading', // direction_of_travel
           center: centerPoint,
           pitch: settings?.pitch ?? 50,
-          zoom: settings?.zoom ?? 12,
+          zoom: clampFlyAlongZoom(settings?.zoom),
           bearing: settings?.bearing ?? 0,
           easing: 'smooth',
         },

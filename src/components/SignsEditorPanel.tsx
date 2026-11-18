@@ -6,6 +6,8 @@ import {
   MAX_PHOTOS_PER_SCENE,
   getPhotoCount,
   getPhotoLimitStatus,
+  formatPhotoDistanceKm,
+  resolvePhotoRouteDistanceKm,
 } from '../utils/photoTimeline';
 import { notify } from '../utils/notificationStore';
 import {
@@ -35,6 +37,8 @@ interface SignsEditorPanelProps {
   onReorderSigns?: (signs: MapSign[]) => void;
   selectedSignId?: string | null;
   onSelectSign?: (id: string) => void;
+  showPhotoLabels?: boolean;
+  onTogglePhotoLabels?: (show: boolean) => void;
   onNext?: () => void;
 }
 
@@ -59,6 +63,8 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
   onReorderSigns,
   selectedSignId = null,
   onSelectSign,
+  showPhotoLabels = true,
+  onTogglePhotoLabels,
   onNext,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -341,6 +347,31 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
         </div>
       </div>
 
+      {/* Global Photo Label Visibility Toggle */}
+      {onTogglePhotoLabels && (
+        <div className="p-2.5 rounded-xl bg-[var(--panel-2)] border border-[var(--border)] flex items-center justify-between">
+          <div>
+            <span className="text-xs font-semibold text-[var(--text)] block">Show Photo Labels</span>
+            <span className="text-[10px] text-[var(--muted)]">Display labels on photo & sign cards</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showPhotoLabels}
+            onClick={() => onTogglePhotoLabels(!showPhotoLabels)}
+            className={`w-10 h-5.5 rounded-full transition-colors p-0.5 cursor-pointer ${
+              showPhotoLabels ? 'bg-teal-500' : 'bg-slate-700'
+            }`}
+          >
+            <div
+              className={`w-4.5 h-4.5 rounded-full bg-white shadow transition-transform ${
+                showPhotoLabels ? 'translate-x-4.5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+      )}
+
       {/* Signs List with Reordering (Oct 29 changelog) */}
       <div className="group space-y-2">
         <div className="group-title flex items-center justify-between">
@@ -410,6 +441,15 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                       #{photoNumber}
                     </span>
                   )}
+                  <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono text-[10px] shrink-0">
+                    {formatPhotoDistanceKm(
+                      resolvePhotoRouteDistanceKm(
+                        sign,
+                        routePoints || [],
+                        totalRouteDistanceKm
+                      )
+                    )}
+                  </span>
                   <input
                     type="text"
                     value={sign.text}
@@ -426,8 +466,8 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                 </button>
               </div>
 
-              {/* Photo Distance Slider (B11) */}
-              {sign.style === 'photo' && (totalRouteDistanceKm || 0) > 0 && (
+              {/* Route Distance & Display Duration Controls */}
+              {(totalRouteDistanceKm || 0) > 0 && (
                 <div className="space-y-1.5 p-2 rounded-lg bg-slate-900 border border-slate-800">
                   <div className="flex items-center justify-between text-[11px]">
                     <div className="flex items-center space-x-1.5">
