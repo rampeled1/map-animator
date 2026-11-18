@@ -149,6 +149,15 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       void finalizeFreeModeDrawing();
     }
   }, [currentStep, activeFreeDrawSegment]);
+
+  // Lock body scroll while in editor; restore on unmount for homepage
+  useEffect(() => {
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, []);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const mapViewerRef = useRef<MapViewerHandle | null>(null);

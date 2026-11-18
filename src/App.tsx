@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { HomePage } from './components/HomePage';
+import React, { useState, useEffect, useCallback } from 'react';
+import { MarketingPage } from './marketing/MarketingPage';
 import { EditorPage } from './components/EditorPage';
 import { MapProject } from './types';
 import { parseRouteFile } from './utils/gpxParser';
@@ -12,6 +12,14 @@ export const App: React.FC = () => {
   const [projects, setProjects] = useState<MapProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [isStorageInitialized, setIsStorageInitialized] = useState(false);
+
+  const parseProjectIdFromHash = useCallback((hash: string): string | null => {
+    const clean = hash.replace(/^#\/?/, '');
+    if (clean.startsWith('project/')) {
+      return clean.replace('project/', '').trim() || null;
+    }
+    return null;
+  }, []);
 
   // Initialize IndexedDB and perform clean-start
   useEffect(() => {
@@ -26,13 +34,57 @@ export const App: React.FC = () => {
           if (p) loaded.push(p);
         }
         setProjects(loaded);
+
+        // Check initial URL hash on page load
+        const initialHashId = parseProjectIdFromHash(window.location.hash);
+        if (initialHashId && loaded.some((p) => p.id === initialHashId)) {
+          setActiveProjectId(initialHashId);
+        } else if (initialHashId) {
+          // Invalid or deleted project ID in hash: clear hash safely
+          window.history.replaceState(null, '', window.location.pathname);
+        }
       })
       .catch((err) => {
         console.error('Storage initialization failed:', err);
       });
-  }, []);
+  }, [parseProjectIdFromHash]);
+
+  // Synchronize browser Back and Forward history navigation
+  useEffect(() => {
+    const handleHashChange = () => {
+      const hashId = parseProjectIdFromHash(window.location.hash);
+      if (hashId) {
+        if (projects.some((p) => p.id === hashId)) {
+          setActiveProjectId(hashId);
+        } else {
+          setActiveProjectId(null);
+          window.history.replaceState(null, '', window.location.pathname);
+        }
+      } else {
+        setActiveProjectId(null);
+      }
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [projects, parseProjectIdFromHash]);
 
   const activeProject = projects.find((p) => p.id === activeProjectId);
+
+  const openProject = (id: string) => {
+    setActiveProjectId(id);
+    const targetHash = `#project/${id}`;
+    if (window.location.hash !== targetHash) {
+      window.history.pushState(null, '', targetHash);
+    }
+  };
+
+  const handleBackToHome = () => {
+    setActiveProjectId(null);
+    if (window.location.hash) {
+      window.history.pushState(null, '', window.location.pathname);
+    }
+  };
 
   const handleCreateProject = async (name: string) => {
     const summaries = await projectStorage.listProjects();
@@ -42,7 +94,7 @@ export const App: React.FC = () => {
     }
     await projectStorage.saveProject(newProj);
     setProjects((prev) => [newProj, ...prev]);
-    setActiveProjectId(newProj.id);
+    openProject(newProj.id);
   };
 
   const handleUpdateProject = (updater: (prev: MapProject) => MapProject) => {
@@ -61,7 +113,10 @@ export const App: React.FC = () => {
   const handleDeleteProject = async (id: string) => {
     await projectStorage.deleteProject(id);
     setProjects((prev) => prev.filter((p) => p.id !== id));
-    if (activeProjectId === id) setActiveProjectId(null);
+    if (activeProjectId === id) {
+      setActiveProjectId(null);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
   };
 
   /**
@@ -177,7 +232,7 @@ export const App: React.FC = () => {
     try {
       const imported = await projectStorage.importProjectFile(file);
       setProjects((prev) => [imported, ...prev]);
-      setActiveProjectId(imported.id);
+      openProject(imported.id);
       notify.success(`Opened project "${imported.name}".`);
     } catch (err: any) {
       notify.error(`Could not open project file: ${err?.message || 'Invalid format'}`);
@@ -198,7 +253,7 @@ export const App: React.FC = () => {
         <EditorPage
           project={activeProject}
           onUpdateProject={handleUpdateProject}
-          onBackToHome={() => setActiveProjectId(null)}
+          onBackToHome={handleBackToHome}
           onImportGPX={handleImportGPX}
         />
         <ToastBanner />
@@ -208,10 +263,10 @@ export const App: React.FC = () => {
 
   return (
     <>
-      <HomePage
+      <MarketingPage
         projects={projects}
         onCreateProject={handleCreateProject}
-        onOpenProject={(proj) => setActiveProjectId(proj.id)}
+        onOpenProject={(proj) => openProject(proj.id)}
         onDeleteProject={handleDeleteProject}
         onImportProjectFile={handleImportProjectFile}
       />

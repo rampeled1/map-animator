@@ -1,0 +1,166 @@
+/* Scoped styles for the Map Animator marketing website */
+
+.marketing-root {
+  background-color: var(--color-surface-base, #0B111A);
+  color: var(--color-text-primary, #F8FAFC);
+  font-family: var(--font-family-body, system-ui, sans-serif);
+  min-height: 100vh;
+  position: relative;
+  overflow-x: hidden;
+  line-height: 1.5;
+}
+
+/* Subtle topographic / coordinates grid background texture */
+.marketing-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 64px 64px;
+  background-position: center top;
+}
+
+/* Radial ambient lighting effects */
+.marketing-ambient-teal {
+  background: radial-gradient(circle 600px at 50% 10%, rgba(20, 184, 166, 0.12), transparent 70%);
+}
+
+.marketing-ambient-orange {
+  background: radial-gradient(circle 400px at 80% 50%, rgba(249, 115, 22, 0.07), transparent 70%);
+}
+
+/* Typography styles */
+.marketing-root h1,
+.marketing-root h2,
+.marketing-root h3,
+.marketing-root .display-font {
+  font-family: var(--font-family-display, 'Plus Jakarta Sans', system-ui, sans-serif);
+  letter-spacing: -0.02em;
+}
+
+.marketing-root .mono-font {
+  font-family: var(--font-family-mono, monospace);
+}
+
+/* Elevated glassmorphic card container */
+.marketing-card {
+  background-color: var(--color-surface-elevated, #111927);
+  border: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
+  border-radius: var(--radius-lg, 16px);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.marketing-card:hover {
+  background-color: var(--color-surface-interactive, #182336);
+  border-color: rgba(20, 184, 166, 0.3);
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.6);
+}
+
+/* Primary teal button */
+.marketing-btn-primary {
+  background-color: var(--color-brand-primary, #14B8A6);
+  color: #0B111A;
+  font-weight: 700;
+  font-family: var(--font-family-display, sans-serif);
+  border-radius: 9999px;
+  padding: 0.65rem 1.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition: all 0.2s ease;
+  box-shadow: 0 2px 10px rgba(20, 184, 166, 0.25);
+  border: none;
+  cursor: pointer;
+}
+
+.marketing-btn-primary:hover {
+  background-color: var(--color-brand-hover, #0D9488);
+  box-shadow: 0 4px 18px rgba(20, 184, 166, 0.4);
+  transform: translateY(-1px);
+}
+
+.marketing-btn-primary:active {
+  background-color: var(--color-brand-active, #0f766e);
+  transform: translateY(0);
+}
+
+/* Secondary frosted glass button */
+.marketing-btn-secondary {
+  background-color: rgba(24, 35, 54, 0.7);
+  color: var(--color-text-primary, #F8FAFC);
+  font-weight: 600;
+  border-radius: 9999px;
+  padding: 0.65rem 1.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.1));
+  transition: all 0.2s ease;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.marketing-btn-secondary:hover {
+  background-color: var(--color-surface-interactive-hover, #22324d);
+  border-color: rgba(255, 255, 255, 0.2);
+  transform: translateY(-1px);
+}
+
+/* Badge pill */
+.marketing-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  background-color: rgba(20, 184, 166, 0.12);
+  color: #14B8A6;
+  border: 1px solid rgba(20, 184, 166, 0.25);
+}
+
+.marketing-badge-orange {
+  background-color: rgba(249, 115, 22, 0.12);
+  color: #F97316;
+  border-color: rgba(249, 115, 22, 0.25);
+}
+
+/* Window preview frame */
+.marketing-window-frame {
+  background-color: var(--color-surface-elevated, #111927);
+  border: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.12));
+  border-radius: var(--radius-xl, 24px);
+  box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+
+.marketing-window-titlebar {
+  background: linear-gradient(to bottom, #182336, #111927);
+  border-bottom: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
+  padding: 0.75rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.marketing-window-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.marketing-window-dot.close { background-color: #EF4444; }
+.marketing-window-dot.minimize { background-color: #F59E0B; }
+.marketing-window-dot.maximize { background-color: #10B981; }
+
+/* Sticky nav blur */
+.marketing-nav-sticky {
+  background-color: rgba(11, 17, 26, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
+}
