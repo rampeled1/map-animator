@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { MapProject } from '../types';
+import { ensureWebsiteConfigLoaded } from './content';
 import { MarketingNav } from './components/MarketingNav';
 import { MarketingHero } from './components/MarketingHero';
 import { ProjectLaunchpad } from './components/ProjectLaunchpad';
@@ -27,6 +28,10 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({
   onImportProjectFile,
   onDeleteProject,
 }) => {
+  useEffect(() => {
+    void ensureWebsiteConfigLoaded();
+  }, []);
+
   const handleScrollToLaunchpad = () => {
     const el = document.getElementById('launchpad');
     if (el) {

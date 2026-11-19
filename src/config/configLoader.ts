@@ -124,6 +124,7 @@ export function createConfigStore<T extends { schemaVersion: number }>(
   let cachedRecord: CachedConfigRecord<T> | null = readCachedRecord();
   let activeData: T = cachedRecord?.data ?? descriptor.defaultData;
   let inFlightLoad: Promise<T> | null = null;
+  let latestRequestId = 0;
   const listeners = new Set<(data: T) => void>();
 
   const notifyListeners = () => {
@@ -138,7 +139,9 @@ export function createConfigStore<T extends { schemaVersion: number }>(
     }
 
     const url = resolveRuntimeConfigUrl(descriptor, options?.url);
-    const run = (async () => {
+    const requestId = ++latestRequestId;
+    let run: Promise<T> | null = null;
+    run = (async () => {
       try {
         if (typeof fetch !== 'function') {
           return activeData;
@@ -155,6 +158,11 @@ export function createConfigStore<T extends { schemaVersion: number }>(
           ...(Object.keys(headers).length > 0 ? { headers } : {}),
         });
 
+        // If a newer request has started, discard this response completely
+        if (requestId !== latestRequestId) {
+          return activeData;
+        }
+
         if (res.status === 304 && cachedRecord) {
           cachedRecord = { ...cachedRecord, fetchedAt: Date.now() };
           writeCachedRecord(cachedRecord);
@@ -166,6 +174,12 @@ export function createConfigStore<T extends { schemaVersion: number }>(
         }
 
         const rawJson: unknown = await res.json();
+
+        // Check requestId again after asynchronous JSON parsing
+        if (requestId !== latestRequestId) {
+          return activeData;
+        }
+
         const validated = descriptor.validate(rawJson);
         if (!validated) {
           // Never replace a valid cached/default config with invalid content
@@ -189,7 +203,9 @@ export function createConfigStore<T extends { schemaVersion: number }>(
         // Network/JSON failure: retain last-known-valid cached config or bundled defaults
         return activeData;
       } finally {
-        inFlightLoad = null;
+        if (run && inFlightLoad === run) {
+          inFlightLoad = null;
+        }
       }
     })();
 
