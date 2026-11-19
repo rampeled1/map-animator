@@ -1,7 +1,8 @@
 import React from 'react';
-import { MARKETING_CONTENT } from '../content';
+import { useWebsiteConfig } from '../content';
 
 export const MarketingFooter: React.FC = () => {
+  const content = useWebsiteConfig();
   const handleScrollTo = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
     e.preventDefault();
     const target = document.querySelector(href);
@@ -23,13 +24,13 @@ export const MarketingFooter: React.FC = () => {
               </svg>
             </div>
             <span className="display-font text-base font-bold text-white tracking-tight">
-              {MARKETING_CONTENT.brand.name}
+              {content.brand.name}
             </span>
           </div>
 
           {/* Nav links */}
           <nav className="flex flex-wrap items-center justify-center gap-6" aria-label="Footer Navigation">
-            {MARKETING_CONTENT.navigation.links.map((link) => (
+            {content.navigation.links.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
@@ -44,9 +45,9 @@ export const MarketingFooter: React.FC = () => {
 
         {/* Attribution & Legal Credit */}
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left text-slate-500">
-          <div>{MARKETING_CONTENT.footer.copyright}</div>
+          <div>{content.footer.copyright}</div>
           <div className="font-mono text-[11px] text-slate-400">
-            {MARKETING_CONTENT.footer.attribution}
+            {content.footer.attribution}
           </div>
         </div>
       </div>

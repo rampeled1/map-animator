@@ -1,5 +1,5 @@
 import React from 'react';
-import { MARKETING_CONTENT } from '../content';
+import { useWebsiteConfig } from '../content';
 
 interface MarketingHeroProps {
   onStartCreating: () => void;
@@ -10,6 +10,7 @@ export const MarketingHero: React.FC<MarketingHeroProps> = ({
   onStartCreating,
   onWatchDemo,
 }) => {
+  const content = useWebsiteConfig();
   return (
     <section className="relative pt-12 pb-20 md:pt-20 md:pb-28 overflow-hidden">
       {/* Background radial glow */}
@@ -19,15 +20,15 @@ export const MarketingHero: React.FC<MarketingHeroProps> = ({
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
         {/* Headline */}
         <h1 className="display-font text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-extrabold tracking-tight text-white max-w-4xl mx-auto leading-[1.12]">
-          {MARKETING_CONTENT.hero.headlinePrefix}{' '}
+          {content.hero.headlinePrefix}{' '}
           <span className="text-[#14B8A6] block sm:inline">
-            {MARKETING_CONTENT.hero.headlineHighlight}
+            {content.hero.headlineHighlight}
           </span>
         </h1>
 
         {/* Subtitle */}
         <p className="mt-6 text-base sm:text-lg md:text-xl text-[var(--color-text-secondary)] max-w-2xl mx-auto font-normal leading-relaxed">
-          {MARKETING_CONTENT.hero.subtitle}
+          {content.hero.subtitle}
         </p>
 
         {/* Action Buttons */}
@@ -37,7 +38,7 @@ export const MarketingHero: React.FC<MarketingHeroProps> = ({
             onClick={onStartCreating}
             className="marketing-btn-primary w-full sm:w-auto px-8 py-3.5 text-base font-bold tracking-wide"
           >
-            {MARKETING_CONTENT.hero.primaryCta}
+            {content.hero.primaryCta}
             <svg className="w-4 h-4 ml-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
             </svg>
@@ -51,7 +52,7 @@ export const MarketingHero: React.FC<MarketingHeroProps> = ({
             <svg className="w-5 h-5 text-[var(--color-brand-primary)] mr-1" fill="currentColor" viewBox="0 0 24 24">
               <path d="M8 5v14l11-7z" />
             </svg>
-            {MARKETING_CONTENT.hero.secondaryCta}
+            {content.hero.secondaryCta}
           </button>
         </div>
 
@@ -154,7 +155,7 @@ export const MarketingHero: React.FC<MarketingHeroProps> = ({
                 <div
                   className="w-full h-full bg-cover bg-center transition-transform duration-700 group-hover:scale-[1.02]"
                   style={{
-                    backgroundImage: `url(${MARKETING_CONTENT.hero.demoVideoPoster})`,
+                    backgroundImage: `url(${content.hero.demoVideoPoster})`,
                   }}
                 />
 

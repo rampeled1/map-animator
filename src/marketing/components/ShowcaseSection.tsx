@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { MARKETING_CONTENT } from '../content';
+import { useWebsiteConfig } from '../content';
 
 export const ShowcaseSection: React.FC = () => {
   const [selectedRatio, setSelectedRatio] = useState<'16:9' | '9:16' | '1:1'>('16:9');
+  const content = useWebsiteConfig();
 
   return (
     <section id="showcase" className="py-20 md:py-28 relative">
@@ -13,10 +14,10 @@ export const ShowcaseSection: React.FC = () => {
             Video Quality
           </div>
           <h2 className="display-font text-3xl sm:text-4xl md:text-5xl font-extrabold text-white tracking-tight">
-            {MARKETING_CONTENT.showcase.sectionTitle}
+            {content.showcase.sectionTitle}
           </h2>
           <p className="mt-4 text-base sm:text-lg text-[var(--color-text-secondary)]">
-            {MARKETING_CONTENT.showcase.subtitle}
+            {content.showcase.subtitle}
           </p>
         </div>
 
@@ -39,8 +40,8 @@ export const ShowcaseSection: React.FC = () => {
           <div className="relative aspect-video w-full bg-black overflow-hidden">
             <video
               className="w-full h-full object-cover"
-              src={MARKETING_CONTENT.hero.demoVideoSrc}
-              poster={MARKETING_CONTENT.hero.demoVideoPoster}
+              src={content.hero.demoVideoSrc}
+              poster={content.hero.demoVideoPoster}
               controls
               playsInline
               loop
@@ -52,7 +53,7 @@ export const ShowcaseSection: React.FC = () => {
 
         {/* Aspect Ratio Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
-          {MARKETING_CONTENT.showcase.aspects.map((aspect) => {
+          {content.showcase.aspects.map((aspect) => {
             const isSelected = selectedRatio === aspect.ratio;
             return (
               <div

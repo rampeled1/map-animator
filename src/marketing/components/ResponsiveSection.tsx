@@ -1,7 +1,8 @@
 import React from 'react';
-import { MARKETING_CONTENT } from '../content';
+import { useWebsiteConfig } from '../content';
 
 export const ResponsiveSection: React.FC = () => {
+  const content = useWebsiteConfig();
   return (
     <section className="py-20 md:py-28 relative">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -10,15 +11,15 @@ export const ResponsiveSection: React.FC = () => {
             Responsive Design
           </div>
           <h2 className="display-font text-3xl sm:text-4xl md:text-5xl font-extrabold text-white tracking-tight">
-            {MARKETING_CONTENT.responsive.sectionTitle}
+            {content.responsive.sectionTitle}
           </h2>
           <p className="mt-4 text-base sm:text-lg text-[var(--color-text-secondary)]">
-            {MARKETING_CONTENT.responsive.subtitle}
+            {content.responsive.subtitle}
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {MARKETING_CONTENT.responsive.devices.map((device, idx) => (
+          {content.responsive.devices.map((device, idx) => (
             <div key={idx} className="marketing-card p-6 flex flex-col justify-between">
               <div>
                 <div className="text-xs font-mono font-bold text-[#14B8A6] uppercase tracking-wider mb-2">

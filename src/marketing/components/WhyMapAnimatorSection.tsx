@@ -1,7 +1,8 @@
 import React from 'react';
-import { MARKETING_CONTENT } from '../content';
+import { useWebsiteConfig } from '../content';
 
 export const WhyMapAnimatorSection: React.FC = () => {
+  const content = useWebsiteConfig();
   return (
     <section className="py-20 md:py-28 bg-[#0B111A] border-t border-[var(--color-border-subtle)] relative">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -10,15 +11,15 @@ export const WhyMapAnimatorSection: React.FC = () => {
             Built for Creators
           </div>
           <h2 className="display-font text-3xl sm:text-4xl md:text-5xl font-extrabold text-white tracking-tight">
-            {MARKETING_CONTENT.whyUs.sectionTitle}
+            {content.whyUs.sectionTitle}
           </h2>
           <p className="mt-4 text-base sm:text-lg text-[var(--color-text-secondary)]">
-            {MARKETING_CONTENT.whyUs.subtitle}
+            {content.whyUs.subtitle}
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          {MARKETING_CONTENT.whyUs.reasons.map((reason, idx) => (
+          {content.whyUs.reasons.map((reason, idx) => (
             <div key={idx} className="marketing-card p-8 flex flex-col justify-between">
               <div>
                 <div className="w-10 h-10 rounded-lg bg-[rgba(20,184,166,0.15)] text-[#14B8A6] flex items-center justify-center font-bold font-mono text-sm mb-6">

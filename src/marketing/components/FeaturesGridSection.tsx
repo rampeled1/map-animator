@@ -1,7 +1,8 @@
 import React from 'react';
-import { MARKETING_CONTENT, FeatureCard } from '../content';
+import { useWebsiteConfig, FeatureCard } from '../content';
 
 export const FeaturesGridSection: React.FC = () => {
+  const content = useWebsiteConfig();
   const renderIcon = (name: FeatureCard['iconName']) => {
     switch (name) {
       case 'route':
@@ -68,16 +69,16 @@ export const FeaturesGridSection: React.FC = () => {
             Core Features
           </div>
           <h2 className="display-font text-3xl sm:text-4xl md:text-5xl font-extrabold text-white tracking-tight">
-            {MARKETING_CONTENT.features.sectionTitle}
+            {content.features.sectionTitle}
           </h2>
           <p className="mt-4 text-base sm:text-lg text-[var(--color-text-secondary)]">
-            {MARKETING_CONTENT.features.subtitle}
+            {content.features.subtitle}
           </p>
         </div>
 
         {/* 8 Features Grid (4 cols on lg, 2 cols on md, 1 col on mobile) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {MARKETING_CONTENT.features.items.map((feat) => (
+          {content.features.items.map((feat) => (
             <div
               key={feat.id}
               className="marketing-card p-6 flex flex-col justify-between group hover:border-[#14B8A6]/40"

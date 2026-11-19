@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { MARKETING_CONTENT } from '../content';
+import { useWebsiteConfig } from '../content';
 
 interface MarketingNavProps {
   onStartCreating: () => void;
@@ -7,6 +7,7 @@ interface MarketingNavProps {
 
 export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const content = useWebsiteConfig();
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
     e.preventDefault();
@@ -50,13 +51,13 @@ export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) =
             </svg>
           </div>
           <span className="display-font text-lg font-bold tracking-tight text-[var(--color-text-primary)]">
-            {MARKETING_CONTENT.brand.name}
+            {content.brand.name}
           </span>
         </a>
 
         {/* Desktop Navigation Links */}
         <nav className="hidden md:flex items-center gap-8" aria-label="Marketing Navigation">
-          {MARKETING_CONTENT.navigation.links.map((link) => (
+          {content.navigation.links.map((link) => (
             <a
               key={link.href}
               href={link.href}
@@ -75,7 +76,7 @@ export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) =
             onClick={onStartCreating}
             className="marketing-btn-primary text-sm font-bold shadow-md"
           >
-            {MARKETING_CONTENT.navigation.primaryCta}
+            {content.navigation.primaryCta}
           </button>
         </div>
 
@@ -103,7 +104,7 @@ export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) =
       {mobileMenuOpen && (
         <div className="md:hidden border-b border-[var(--color-border-subtle)] bg-[#0B111A]/95 backdrop-blur-xl px-4 pt-3 pb-6 space-y-3">
           <div className="flex flex-col space-y-2">
-            {MARKETING_CONTENT.navigation.links.map((link) => (
+            {content.navigation.links.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
@@ -123,7 +124,7 @@ export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) =
               }}
               className="marketing-btn-primary w-full text-center text-sm font-bold py-3"
             >
-              {MARKETING_CONTENT.navigation.primaryCta}
+              {content.navigation.primaryCta}
             </button>
           </div>
         </div>

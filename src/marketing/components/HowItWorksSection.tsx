@@ -1,7 +1,8 @@
 import React from 'react';
-import { MARKETING_CONTENT } from '../content';
+import { useWebsiteConfig } from '../content';
 
 export const HowItWorksSection: React.FC = () => {
+  const content = useWebsiteConfig();
   return (
     <section id="how-it-works" className="py-20 md:py-28 relative">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -11,16 +12,16 @@ export const HowItWorksSection: React.FC = () => {
             Simple 3-Step Process
           </div>
           <h2 className="display-font text-3xl sm:text-4xl md:text-5xl font-extrabold text-white tracking-tight">
-            {MARKETING_CONTENT.howItWorks.sectionTitle}
+            {content.howItWorks.sectionTitle}
           </h2>
           <p className="mt-4 text-base sm:text-lg text-[var(--color-text-secondary)]">
-            {MARKETING_CONTENT.howItWorks.subtitle}
+            {content.howItWorks.subtitle}
           </p>
         </div>
 
         {/* 3 Step Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          {MARKETING_CONTENT.howItWorks.steps.map((step, idx) => (
+          {content.howItWorks.steps.map((step, idx) => (
             <div
               key={step.number}
               className="marketing-card p-6 sm:p-8 flex flex-col justify-between group"
