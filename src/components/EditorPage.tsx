@@ -73,6 +73,7 @@ import {
   computeSignCardLayout,
   drawMapCreditOnCanvas,
 } from '../utils/overlayVisuals';
+import { loadTitleFontsConfig } from '../utils/titleFonts';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
 import {
@@ -465,6 +466,17 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   const labelLang = activeScene?.labelLang ?? '';
   const regions = activeScene?.regions ?? false;
   const selectedExtraTheme = MORE_THEMES_LIST.find((t) => t.id === activeScene?.mapThemeId);
+
+  useEffect(() => {
+    void loadTitleFontsConfig();
+  }, []);
+
+  useEffect(() => {
+    const fontId = activeScene?.overlays?.titleFont;
+    if (fontId) {
+      void ensureTitleFontLoaded(fontId);
+    }
+  }, [activeScene?.overlays?.titleFont]);
 
   // Active camera keyframe block resolution
   const playheadRatio = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;

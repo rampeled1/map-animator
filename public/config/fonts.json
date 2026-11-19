@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "fonts": [
+    {
+      "id": "jakarta",
+      "name": "Plus Jakarta Sans",
+      "family": "Plus Jakarta Sans",
+      "category": "sans-serif",
+      "sample": "Modern Travel",
+      "weights": [600, 700, 800],
+      "defaultWeight": 800,
+      "license": "SIL OFL",
+      "source": {
+        "type": "google-fonts"
+      },
+      "enabled": true
+    },
+    {
+      "id": "inter",
+      "name": "Inter",
+      "family": "Inter",
+      "category": "sans-serif",
+      "sample": "Clean Editorial",
+      "weights": [400, 500, 600, 700],
+      "defaultWeight": 700,
+      "license": "SIL OFL",
+      "source": {
+        "type": "google-fonts"
+      },
+      "enabled": true
+    },
+    {
+      "id": "bebas",
+      "name": "Bebas Neue",
+      "family": "Bebas Neue",
+      "category": "display",
+      "sample": "CINEMATIC TITLE",
+      "weights": [400],
+      "defaultWeight": 400,
+      "license": "SIL OFL",
+      "source": {
+        "type": "google-fonts"
+      },
+      "enabled": true
+    },
+    {
+      "id": "playfair",
+      "name": "Playfair Display",
+      "family": "Playfair Display",
+      "category": "serif",
+      "sample": "Classic Journey",
+      "weights": [600, 700, 800],
+      "defaultWeight": 700,
+      "license": "SIL OFL",
+      "source": {
+        "type": "google-fonts"
+      },
+      "enabled": true
+    },
+    {
+      "id": "caveat",
+      "name": "Caveat",
+      "family": "Caveat",
+      "category": "handwriting",
+      "sample": "Handwritten Note",
+      "weights": [600, 700],
+      "defaultWeight": 700,
+      "license": "SIL OFL",
+      "source": {
+        "type": "google-fonts"
+      },
+      "enabled": true
+    },
+    {
+      "id": "jetbrains",
+      "name": "JetBrains Mono",
+      "family": "JetBrains Mono",
+      "category": "monospace",
+      "sample": "EXPEDITION 01",
+      "weights": [500, 700],
+      "defaultWeight": 700,
+      "license": "SIL OFL",
+      "source": {
+        "type": "google-fonts"
+      },
+      "enabled": true
+    }
+  ]
+}

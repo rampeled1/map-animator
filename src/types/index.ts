@@ -270,7 +270,8 @@ export type TitleFontId =
   | 'bebas'
   | 'playfair'
   | 'caveat'
-  | 'jetbrains';
+  | 'jetbrains'
+  | (string & {});
 
 export interface OverlayConfig {
   title?: string;

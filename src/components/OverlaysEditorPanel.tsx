@@ -1,8 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { OverlayConfig } from '../types';
 import { Gauge, Mountain, Compass, Navigation } from 'lucide-react';
 import {
-  TITLE_FONT_OPTIONS,
   TITLE_COLOR_PALETTE,
   TITLE_MIN_SCALE,
   TITLE_MAX_SCALE,
@@ -13,7 +12,15 @@ import {
   clampOverlayOpacity,
   clampOverlayScale,
   resolveTitleColor,
+  resolveTitleFontSpec,
 } from '../utils/overlayVisuals';
+import {
+  getEnabledTitleFontOptions,
+  loadTitleFontsConfig,
+  subscribeTitleFontsConfig,
+  ensureTitleFontOptionLoaded,
+  type TitleFontOption,
+} from '../utils/titleFonts';
 
 interface OverlaysEditorPanelProps {
   overlays: OverlayConfig;
@@ -28,7 +35,24 @@ export const OverlaysEditorPanel: React.FC<OverlaysEditorPanelProps> = React.mem
   onUpdateOverlays,
   onNext,
 }) => {
+  const [enabledFonts, setEnabledFonts] = useState<TitleFontOption[]>(() =>
+    getEnabledTitleFontOptions()
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeTitleFontsConfig((cfg) => {
+      setEnabledFonts(getEnabledTitleFontOptions(cfg));
+    });
+    void loadTitleFontsConfig();
+    return unsubscribe;
+  }, []);
+
   if (mode === 'title') {
+    const savedFontId = overlays.titleFont || 'jakarta';
+    const isSavedFontInEnabledList = enabledFonts.some((f) => f.id === savedFontId);
+    const savedFontSpec = !isSavedFontInEnabledList
+      ? resolveTitleFontSpec(savedFontId)
+      : null;
     return (
       <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-5 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100">
         <div>
@@ -130,19 +154,22 @@ export const OverlaysEditorPanel: React.FC<OverlaysEditorPanelProps> = React.mem
           </div>
         </div>
 
-        {/* Title Font Picker (6 Approved Video Fonts) */}
+        {/* Title Font Picker (Runtime Configurable Video Fonts) */}
         <div className="space-y-2">
           <span className="text-[11px] font-bold text-teal-400 tracking-wider uppercase block">
             TITLE FONT
           </span>
           <div className="grid grid-cols-2 gap-2">
-            {TITLE_FONT_OPTIONS.map((fontOpt) => {
-              const active = (overlays.titleFont || 'jakarta') === fontOpt.id;
+            {enabledFonts.map((fontOpt) => {
+              const active = savedFontId === fontOpt.id;
               return (
                 <button
                   key={fontOpt.id}
                   type="button"
-                  onClick={() => onUpdateOverlays({ ...overlays, titleFont: fontOpt.id })}
+                  onClick={() => {
+                    void ensureTitleFontOptionLoaded(fontOpt.id);
+                    onUpdateOverlays({ ...overlays, titleFont: fontOpt.id });
+                  }}
                   className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                     active
                       ? 'bg-teal-500/15 border-teal-500 ring-1 ring-teal-500'
@@ -164,6 +191,11 @@ export const OverlaysEditorPanel: React.FC<OverlaysEditorPanelProps> = React.mem
               );
             })}
           </div>
+          {!isSavedFontInEnabledList && savedFontSpec && (
+            <p className="text-[10px] text-slate-400">
+              Saved font <span className="text-slate-200 font-semibold">{savedFontSpec.label}</span> is preserved for this project.
+            </p>
+          )}
         </div>
 
         {/* Title Text Color Palette */}

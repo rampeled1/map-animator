@@ -1,5 +1,12 @@
 import type { OverlayConfig, TitleFontId } from '../types/index.ts';
 import { type MapCreditConfig, resolveMapCreditConfig } from '../constants/mapCredit.ts';
+import {
+  DEFAULT_TITLE_FONTS_CONFIG,
+  toTitleFontOption,
+  resolveTitleFontOption,
+  ensureTitleFontOptionLoaded,
+  type TitleFontOption,
+} from './titleFonts.ts';
 
 let sharedMeasureCtx: CanvasRenderingContext2D | null = null;
 
@@ -27,65 +34,10 @@ export function measureTextWidthPx(text: string, font: string, fallbackFontSize:
   return text.length * fallbackFontSize * 0.58;
 }
 
-export interface TitleFontOption {
-  id: TitleFontId;
-  label: string;
-  sample: string;
-  fontFamily: string;
-  weight: string;
-  license: string;
-}
+export type { TitleFontOption };
 
-export const TITLE_FONT_OPTIONS: readonly TitleFontOption[] = [
-  {
-    id: 'jakarta',
-    label: 'Plus Jakarta Sans',
-    sample: 'Modern Travel',
-    fontFamily: '"Plus Jakarta Sans", sans-serif',
-    weight: '800',
-    license: 'SIL OFL',
-  },
-  {
-    id: 'inter',
-    label: 'Inter',
-    sample: 'Clean Editorial',
-    fontFamily: '"Inter", sans-serif',
-    weight: '700',
-    license: 'SIL OFL',
-  },
-  {
-    id: 'bebas',
-    label: 'Bebas Neue',
-    sample: 'CINEMATIC TITLE',
-    fontFamily: '"Bebas Neue", sans-serif',
-    weight: '400',
-    license: 'SIL OFL',
-  },
-  {
-    id: 'playfair',
-    label: 'Playfair Display',
-    sample: 'Classic Journey',
-    fontFamily: '"Playfair Display", serif',
-    weight: '700',
-    license: 'SIL OFL',
-  },
-  {
-    id: 'caveat',
-    label: 'Caveat',
-    sample: 'Handwritten Note',
-    fontFamily: '"Caveat", cursive',
-    weight: '700',
-    license: 'SIL OFL',
-  },
-  {
-    id: 'jetbrains',
-    label: 'JetBrains Mono',
-    sample: 'EXPEDITION 01',
-    fontFamily: '"JetBrains Mono", monospace',
-    weight: '700',
-    license: 'SIL OFL',
-  },
-] as const;
+export const TITLE_FONT_OPTIONS: readonly TitleFontOption[] =
+  DEFAULT_TITLE_FONTS_CONFIG.fonts.map(toTitleFontOption);
 
 export const TITLE_COLOR_PALETTE: readonly { hex: string; label: string }[] = [
   { hex: '#FFFFFF', label: 'Pure White' },
@@ -151,8 +103,7 @@ export function clampOverlayScale(
 }
 
 export function resolveTitleFontSpec(fontId?: TitleFontId | string): TitleFontOption {
-  const found = TITLE_FONT_OPTIONS.find((f) => f.id === fontId);
-  return found ?? TITLE_FONT_OPTIONS[0];
+  return resolveTitleFontOption(fontId);
 }
 
 export function resolveTitleColor(color?: string): string {
@@ -163,17 +114,10 @@ export function resolveTitleColor(color?: string): string {
 }
 
 /**
- * Ensures the selected Google Font is loaded in `document.fonts` before Canvas 2D export begins.
+ * Ensures the selected Title Font is loaded in `document.fonts` before Canvas 2D export or preview.
  */
 export async function ensureTitleFontLoaded(fontId?: TitleFontId | string): Promise<void> {
-  if (typeof document === 'undefined' || !('fonts' in document)) return;
-  const spec = resolveTitleFontSpec(fontId);
-  try {
-    await document.fonts.load(`${spec.weight} 24px ${spec.fontFamily}`);
-    await document.fonts.ready;
-  } catch {
-    // Non-fatal fallback if font loading is blocked offline
-  }
+  await ensureTitleFontOptionLoaded(fontId);
 }
 
 export interface InfoCardLayout {
