@@ -1464,10 +1464,12 @@ export interface BuildMapStyleOptions {
 export async function buildMapStyle({
   mapStyle,
   mapLabels = true,
-  terrain = false,
+  terrain: _deprecatedTerrain = false,
   regions = false,
   labelLang,
 }: BuildMapStyleOptions): Promise<any> {
+  // 3D Mountains (MapLibre 3D terrain mesh) is disabled; ignore any legacy saved `terrain` flag.
+  void _deprecatedTerrain;
   const rawStyle = await loadThemeStyle(mapStyle, mapLabels);
   const withRegions = regions ? injectRegions(rawStyle, mapStyle) : rawStyle;
   const withLang = labelLang ? applyLabelLanguage(withRegions, labelLang) : withRegions;
@@ -1493,42 +1495,40 @@ export async function buildMapStyle({
 
   const extraPaint = findExtraTheme(mapStyle)?.paint;
   const shadeConfig: ShadeConfig | undefined = extraPaint
-    ? terrain || extraPaint.alwaysShade
+    ? extraPaint.alwaysShade
       ? extraPaint.shade ?? defaultShade
       : undefined
-    : terrain || mapStyle === 'vintage' || mapStyle === 'offroad' || mapStyle === 'liberty'
+    : mapStyle === 'vintage' || mapStyle === 'offroad' || mapStyle === 'liberty'
     ? CORE_SHADES[mapStyle]
     : undefined;
 
-  if (!terrain && !shadeConfig) {
+  if (!shadeConfig) {
     return { ...withLang, sky };
   }
 
   const layers = withLang.layers.slice();
-  if (shadeConfig) {
-    const hillshadeLayer = {
-      id: 'hillshade-3d',
-      type: 'hillshade',
-      source: 'hillshade',
-      paint: {
-        'hillshade-shadow-color': shadeConfig.shadow,
-        'hillshade-highlight-color': shadeConfig.highlight,
-        'hillshade-accent-color': shadeConfig.accent,
-        'hillshade-exaggeration': shadeConfig.exaggeration,
-        'hillshade-illumination-anchor': 'map',
-      },
-    };
-    const waterIdx = layers.findIndex(
-      (l: any) => l.type === 'fill' && 'source-layer' in l && l['source-layer'] === 'water'
-    );
-    const insertIdx =
-      waterIdx >= 0
-        ? waterIdx
-        : layers.findIndex(
-            (l: any) => l.type === 'symbol' || HILLSHADE_BEFORE_REGEX.test(l.id)
-          );
-    layers.splice(insertIdx < 0 ? layers.length : insertIdx, 0, hillshadeLayer);
-  }
+  const hillshadeLayer = {
+    id: 'hillshade-3d',
+    type: 'hillshade',
+    source: 'hillshade',
+    paint: {
+      'hillshade-shadow-color': shadeConfig.shadow,
+      'hillshade-highlight-color': shadeConfig.highlight,
+      'hillshade-accent-color': shadeConfig.accent,
+      'hillshade-exaggeration': shadeConfig.exaggeration,
+      'hillshade-illumination-anchor': 'map',
+    },
+  };
+  const waterIdx = layers.findIndex(
+    (l: any) => l.type === 'fill' && 'source-layer' in l && l['source-layer'] === 'water'
+  );
+  const insertIdx =
+    waterIdx >= 0
+      ? waterIdx
+      : layers.findIndex(
+          (l: any) => l.type === 'symbol' || HILLSHADE_BEFORE_REGEX.test(l.id)
+        );
+  layers.splice(insertIdx < 0 ? layers.length : insertIdx, 0, hillshadeLayer);
 
   return {
     ...withLang,
@@ -1536,9 +1536,7 @@ export async function buildMapStyle({
     layers,
     sources: {
       ...withLang.sources,
-      ...(terrain ? { terrain: AWS_TERRARIUM_SOURCE } : {}),
-      ...(shadeConfig ? { hillshade: AWS_TERRARIUM_SOURCE } : {}),
+      hillshade: AWS_TERRARIUM_SOURCE,
     },
-    ...(terrain ? { terrain: { source: 'terrain', exaggeration: 1.4 } } : {}),
   };
 }

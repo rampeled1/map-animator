@@ -335,6 +335,10 @@ export class ThreeMapLayer implements maplibregl.CustomLayerInterface {
     return this.pathEngine.sample(u);
   }
 
+  public getSampledPathPoints(): RoutePoint[] {
+    return this.pathEngine.getSampledPathPoints();
+  }
+
   public getRemainingDistanceKm(distanceProgress?: number): number {
     const p = distanceProgress !== undefined ? distanceProgress : this.currentProgress;
     return this.pathEngine.getRemainingDistanceKm(p);

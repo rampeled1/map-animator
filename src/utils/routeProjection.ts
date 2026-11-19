@@ -160,3 +160,232 @@ export function computeOptionARouteProjection(
 
   return { d, startDotPos, tipPos, headAngle };
 }
+
+/**
+ * Converts a 3D marker position `(lng, lat, mercatorZ)` (where `mercatorZ` is in normalized
+ * Web Mercator Z coordinate units `coord.z`, matching `CatmullRom3DPath.sample().worldPoint[2]`)
+ * into the exact ground-equivalent `[lng, lat]` where the camera perspective ray through the 3D
+ * marker intersects the `Z = 0` ground plane (`maplibre-gl@^5.1.1`).
+ *
+ * When `mercatorZ === 0` (2D mode or ground 3D mode), returns `markerLngLat` unchanged.
+ */
+export function computeGroundEquivalentLngLat(params: {
+  centerLngLat: [number, number];
+  markerLngLat: [number, number];
+  mercatorZ?: number;
+  zoom: number;
+  pitchDeg: number;
+  bearingDeg: number;
+  viewportHeight: number;
+}): [number, number] {
+  const {
+    centerLngLat,
+    markerLngLat,
+    mercatorZ = 0,
+    zoom,
+    pitchDeg,
+    bearingDeg,
+    viewportHeight,
+  } = params;
+  if (!Number.isFinite(mercatorZ) || Math.abs(mercatorZ) <= 1e-12) {
+    return markerLngLat;
+  }
+
+  const mcC = maplibregl.MercatorCoordinate.fromLngLat(centerLngLat, 0);
+  const mcP = maplibregl.MercatorCoordinate.fromLngLat(markerLngLat, 0);
+  const S = 512 * Math.pow(2, zoom);
+  const d = 1.5 * Math.max(1, viewportHeight);
+  const theta = (pitchDeg * Math.PI) / 180;
+  const psi = (bearingDeg * Math.PI) / 180;
+
+  const dX = (mcP.x - mcC.x) * S;
+  const dY = (mcP.y - mcC.y) * S;
+  const dCosTheta = d * Math.cos(theta);
+  const dSinTheta = d * Math.sin(theta);
+  // Clamp effective pixel altitude Z below 0.75 * d * cos(theta) so marker never crosses behind camera eye plane at close zoom
+  const Z = Math.max(-0.75 * dCosTheta, Math.min(0.75 * dCosTheta, mercatorZ * S));
+
+  const cosPsi = Math.cos(psi);
+  const sinPsi = Math.sin(psi);
+  const x1 = dX * cosPsi + dY * sinPsi;
+  const y1 = -dX * sinPsi + dY * cosPsi;
+
+  const denom = Math.max(1, dCosTheta - Z);
+  const lam = dCosTheta / denom;
+
+  const x1Eq = lam * x1;
+  const y1Eq = dSinTheta + lam * (y1 - dSinTheta);
+
+  const mcEqX = Math.max(0, Math.min(1, mcC.x + (x1Eq * cosPsi - y1Eq * sinPsi) / S));
+  const mcEqY = Math.max(0, Math.min(1, mcC.y + (x1Eq * sinPsi + y1Eq * cosPsi) / S));
+  const ll = new maplibregl.MercatorCoordinate(mcEqX, mcEqY, 0).toLngLat();
+  return [ll.lng, ll.lat];
+}
+
+/**
+ * Projects a 2D or 3D route marker onto screen pixel coordinates `(x, y)` using
+ * public MapLibre APIs (`map.project`, `MercatorCoordinate`, camera getters).
+ *
+ * `mercatorZ` is in normalized Web Mercator Z coordinate units (`kinematics.worldPoint[2]`).
+ */
+export function projectMarkerToScreen(
+  map: Pick<
+    maplibregl.Map,
+    'project' | 'getCenter' | 'getZoom' | 'getPitch' | 'getBearing'
+  >,
+  markerLngLat: [number, number],
+  mercatorZ: number = 0,
+  viewportHeight: number = 720
+): { x: number; y: number; groundEquivalentLngLat: [number, number] } {
+  const c = map.getCenter();
+  const groundEquivalentLngLat = computeGroundEquivalentLngLat({
+    centerLngLat: [c.lng, c.lat],
+    markerLngLat,
+    mercatorZ,
+    zoom: map.getZoom(),
+    pitchDeg: map.getPitch(),
+    bearingDeg: map.getBearing(),
+    viewportHeight,
+  });
+  const pt = map.project(groundEquivalentLngLat);
+  return { x: pt.x, y: pt.y, groundEquivalentLngLat };
+}
+
+export interface MapProjectionAdapterTarget {
+  project: (lnglat: [number, number]) => { x: number; y: number };
+  unproject: (point: [number, number]) => { lng: number; lat: number };
+  jumpTo: (options: {
+    center?: [number, number];
+    zoom?: number;
+    pitch?: number;
+    bearing?: number;
+  }) => unknown;
+  getCenter: () => { lng: number; lat: number };
+  getZoom: () => number;
+  getPitch: () => number;
+  getBearing: () => number;
+}
+
+/**
+ * Authoritatively verifies that the projected 2D or 3D marker lies within the anisotropic
+ * elliptical safe screen region (`Rx = safeRatio * frame.width`, `Ry = safeRatio * frame.height`)
+ * using MapLibre's public `map.project` and `map.unproject`, and applies a one-step exact
+ * Mercator translation correction if `rho > 1.0`.
+ */
+export function enforceSafeScreenTetherOnMap(params: {
+  map: MapProjectionAdapterTarget;
+  center: [number, number];
+  zoom: number;
+  pitch: number;
+  bearing: number;
+  markerLngLat: [number, number];
+  mercatorZ?: number;
+  frame: { x: number; y: number; width: number; height: number };
+  safeRatio?: number;
+}): {
+  center: [number, number];
+  screenX: number;
+  screenY: number;
+  rho: number;
+  corrected: boolean;
+} {
+  const {
+    map,
+    center,
+    zoom,
+    pitch,
+    bearing,
+    markerLngLat,
+    mercatorZ = 0,
+    frame,
+    safeRatio = 0.18,
+  } = params;
+
+  const frameW = Math.max(1, frame.width);
+  const frameH = Math.max(1, frame.height);
+  const u0 = frame.x + frameW / 2;
+  const v0 = frame.y + frameH / 2;
+  const rx = Math.max(1, safeRatio * frameW);
+  const ry = Math.max(1, safeRatio * frameH);
+
+  map.jumpTo({ center, zoom, pitch, bearing });
+
+  // Guard against behind-camera near-plane inversion: if marker is behind camera, center on marker directly
+  const clipW = getCameraClipW(map as any, markerLngLat[0], markerLngLat[1], 0);
+  if (Number.isFinite(clipW) && clipW <= 0.05) {
+    map.jumpTo({ center: markerLngLat, zoom, pitch, bearing });
+    const fallbackProj = projectMarkerToScreen(map as any, markerLngLat, mercatorZ, frameH);
+    return {
+      center: markerLngLat,
+      screenX: fallbackProj.x,
+      screenY: fallbackProj.y,
+      rho: Math.hypot((fallbackProj.x - u0) / rx, (fallbackProj.y - v0) / ry),
+      corrected: true,
+    };
+  }
+
+  const proj = projectMarkerToScreen(map as any, markerLngLat, mercatorZ, frameH);
+  const du = proj.x - u0;
+  const dv = proj.y - v0;
+  const rho = Math.hypot(du / rx, dv / ry);
+
+  if (!Number.isFinite(rho) || rho <= 1.0) {
+    return {
+      center,
+      screenX: proj.x,
+      screenY: proj.y,
+      rho: Number.isFinite(rho) ? rho : 0,
+      corrected: false,
+    };
+  }
+
+  // One-step exact Web Mercator translation correction using public map.unproject
+  // Account for 3D ray magnification factor lambda_ray = d*cos(theta) / (d*cos(theta) - Z_eff)
+  const S = 512 * Math.pow(2, zoom);
+  const d = 1.5 * frameH;
+  const theta = (pitch * Math.PI) / 180;
+  const dCosTheta = d * Math.cos(theta);
+  const Z = Math.max(-0.75 * dCosTheta, Math.min(0.75 * dCosTheta, mercatorZ * S));
+  const lam = dCosTheta / Math.max(1, dCosTheta - Z);
+
+  const scale = 0.995 / rho;
+  const uTarget = u0 + du * scale;
+  const vTarget = v0 + dv * scale;
+
+  const llMarkerGround = proj.groundEquivalentLngLat;
+  const llTargetGround = map.unproject([uTarget, vTarget]);
+
+  const mcC0 = maplibregl.MercatorCoordinate.fromLngLat(center, 0);
+  const mcMarker = maplibregl.MercatorCoordinate.fromLngLat(llMarkerGround, 0);
+  const mcTarget = maplibregl.MercatorCoordinate.fromLngLat(
+    [llTargetGround.lng, llTargetGround.lat],
+    0
+  );
+
+  const mcCorrectedX = Math.max(
+    0,
+    Math.min(1, mcC0.x + (mcMarker.x - mcTarget.x) / lam)
+  );
+  const mcCorrectedY = Math.max(
+    0,
+    Math.min(1, mcC0.y + (mcMarker.y - mcTarget.y) / lam)
+  );
+  const llCorrected = new maplibregl.MercatorCoordinate(
+    mcCorrectedX,
+    mcCorrectedY,
+    0
+  ).toLngLat();
+  const correctedCenter: [number, number] = [llCorrected.lng, llCorrected.lat];
+
+  map.jumpTo({ center: correctedCenter, zoom, pitch, bearing });
+  const verified = projectMarkerToScreen(map as any, markerLngLat, mercatorZ, frameH);
+  const verifiedRho = Math.hypot((verified.x - u0) / rx, (verified.y - v0) / ry);
+
+  return {
+    center: correctedCenter,
+    screenX: verified.x,
+    screenY: verified.y,
+    rho: verifiedRho,
+    corrected: true,
+  };
+}

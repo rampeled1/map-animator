@@ -181,6 +181,47 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
     e.target.value = '';
   };
 
+  const getSignVisualMeta = (style: MapSign['style']) => {
+    switch (style) {
+      case 'camp':
+        return {
+          label: 'Camp',
+          badgeClass: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300',
+          icon: <Tent className="w-3.5 h-3.5 text-emerald-400" />,
+        };
+      case 'start':
+        return {
+          label: 'Start',
+          badgeClass: 'bg-blue-500/20 border-blue-400/50 text-blue-300',
+          icon: <Flag className="w-3.5 h-3.5 text-blue-400" />,
+        };
+      case 'finish':
+        return {
+          label: 'Finish',
+          badgeClass: 'bg-amber-500/20 border-amber-400/50 text-amber-300',
+          icon: <Trophy className="w-3.5 h-3.5 text-amber-400" />,
+        };
+      case 'hotel':
+        return {
+          label: 'Hotel',
+          badgeClass: 'bg-purple-500/20 border-purple-400/50 text-purple-300',
+          icon: <Hotel className="w-3.5 h-3.5 text-purple-400" />,
+        };
+      case 'text':
+        return {
+          label: 'Text',
+          badgeClass: 'bg-teal-500/20 border-teal-400/50 text-teal-300',
+          icon: <Type className="w-3.5 h-3.5 text-teal-400" />,
+        };
+      default:
+        return {
+          label: 'Pin',
+          badgeClass: 'bg-rose-500/20 border-rose-400/50 text-rose-300',
+          icon: <MapPin className="w-3.5 h-3.5 text-rose-400" />,
+        };
+    }
+  };
+
   const handleCreateSign = (style: MapSign['style']) => {
     let defaultText = 'Waypoint';
     if (style === 'text') defaultText = 'Scenic View';
@@ -190,6 +231,18 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
     else if (style === 'hotel') defaultText = 'Hotel';
 
     const fallback = getFallbackLocation();
+    const initialRouteDistKm =
+      totalRouteDistanceKm > 0
+        ? resolvePhotoRouteDistanceKm(
+            {
+              lng: fallback[0],
+              lat: fallback[1],
+            },
+            routePoints || [],
+            totalRouteDistanceKm
+          )
+        : undefined;
+
     const newSign: MapSign = {
       id: `sign-${Date.now()}`,
       lng: fallback[0],
@@ -197,10 +250,12 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
       text: defaultText,
       style,
       triggerMode: style === 'start' ? 'always' : 'onPassed',
-      pauseSec: 1.5,
+      pauseSec: 2,
       size: 1,
+      routeDistanceKm: initialRouteDistKm,
     };
     onAddSign(newSign);
+    onSelectSign?.(newSign.id);
   };
 
   const moveSign = (index: number, direction: 'up' | 'down') => {
@@ -388,6 +443,12 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
               sign.style === 'photo'
                 ? signs.slice(0, index + 1).filter((s) => s.style === 'photo').length
                 : null;
+            const signMeta = sign.style !== 'photo' ? getSignVisualMeta(sign.style) : null;
+            const resolvedDistKm = resolvePhotoRouteDistanceKm(
+              sign,
+              routePoints || [],
+              totalRouteDistanceKm
+            );
             const isSelected = selectedSignId === sign.id;
             return (
             <div
@@ -436,19 +497,19 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                     </button>
                   </div>
                   <GripVertical className="w-3.5 h-3.5 text-[var(--muted)] shrink-0 cursor-grab" />
-                  {photoNumber !== null && (
+                  {photoNumber !== null ? (
                     <span className="px-1.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/50 text-teal-300 text-[10px] font-bold shrink-0">
                       #{photoNumber}
                     </span>
-                  )}
+                  ) : signMeta ? (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${signMeta.badgeClass}`}
+                    >
+                      {signMeta.label}
+                    </span>
+                  ) : null}
                   <span className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono text-[10px] shrink-0">
-                    {formatPhotoDistanceKm(
-                      resolvePhotoRouteDistanceKm(
-                        sign,
-                        routePoints || [],
-                        totalRouteDistanceKm
-                      )
-                    )}
+                    {formatPhotoDistanceKm(resolvedDistKm)}
                   </span>
                   <input
                     type="text"
@@ -471,17 +532,21 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                 <div className="space-y-1.5 p-2 rounded-lg bg-slate-900 border border-slate-800">
                   <div className="flex items-center justify-between text-[11px]">
                     <div className="flex items-center space-x-1.5">
-                      {sign.photoUrl && (
+                      {sign.photoUrl ? (
                         <img
                           src={sign.photoUrl}
                           alt={sign.text}
                           className="w-5 h-5 rounded object-cover border border-slate-700 shrink-0"
                         />
-                      )}
+                      ) : signMeta ? (
+                        <div className="w-5 h-5 rounded bg-slate-800 border border-slate-700 flex items-center justify-center shrink-0">
+                          {signMeta.icon}
+                        </div>
+                      ) : null}
                       <span className="text-slate-300 font-semibold">Route Distance</span>
                     </div>
                     <span className="font-mono text-teal-400 font-bold">
-                      {(sign.routeDistanceKm ?? 0).toFixed(1)} km
+                      {resolvedDistKm.toFixed(1)} km
                       <span className="text-slate-500 font-normal text-[10px]"> / {(totalRouteDistanceKm || 0).toFixed(1)} km</span>
                     </span>
                   </div>
@@ -490,13 +555,13 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
                     min={0}
                     max={Math.max(0.1, totalRouteDistanceKm || 0)}
                     step={0.1}
-                    value={Math.min(totalRouteDistanceKm || 0, sign.routeDistanceKm ?? 0)}
+                    value={Math.min(totalRouteDistanceKm || 0, resolvedDistKm)}
                     onChange={(e) => {
                       const d = parseFloat(e.target.value);
                       updatePhotoDistance(sign, d);
                     }}
                     className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-400"
-                    aria-label={`Photo route distance for ${sign.text}`}
+                    aria-label={`${sign.style === 'photo' ? 'Photo' : 'Sign'} route distance for ${sign.text}`}
                   />
                   <div className="flex justify-between text-[9px] text-slate-500 font-mono">
                     <span>0 km</span>
@@ -532,9 +597,11 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
 
               {/* Display duration (reuses pauseSec safely, default 2s when 0) */}
               <div className="flex items-center justify-between pt-1">
-                <span className="text-[10px] text-[var(--muted)]">Show photo for:</span>
+                <span className="text-[10px] text-[var(--muted)]">
+                  {sign.style === 'photo' ? 'Show photo for:' : 'Show sign for:'}
+                </span>
                 <select
-                  aria-label={`Show photo for ${sign.text}`}
+                  aria-label={`${sign.style === 'photo' ? 'Show photo' : 'Show sign'} for ${sign.text}`}
                   value={sign.pauseSec ?? 0}
                   onChange={(e) => onUpdateSign({ ...sign, pauseSec: Number(e.target.value) })}
                   className="bg-[var(--panel)] border border-[var(--border)] rounded px-2 py-0.5 text-[11px] text-[var(--text)]"

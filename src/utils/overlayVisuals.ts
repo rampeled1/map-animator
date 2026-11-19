@@ -652,6 +652,190 @@ export function computeSignCardLayout(
   };
 }
 
+export interface NormalAlwaysSignLayout {
+  cardSize: number;
+  cardOffsetY: number;
+  cornerRadius: number;
+  pad: number;
+  innerSize: number;
+  distBadge: { width: number; height: number; fontSize: number; rx: number };
+  labelPill: { width: number; height: number; fontSize: number; rx: number; text: string } | null;
+}
+
+/**
+ * Computes shared layout metrics for normal-size Always-visible Signs so SVG preview
+ * and Canvas 2D export match the Photo 56x56 white card frame, leader offset, and badge styling.
+ */
+export function computeNormalAlwaysSignLayout(
+  scale: number,
+  distanceLabel: string,
+  signLabel?: string,
+  showPhotoLabels: boolean = true
+): NormalAlwaysSignLayout {
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const cardSize = 56 * s;
+  const cardOffsetY = -65 * s;
+  const cornerRadius = 8 * s;
+  const pad = 3 * s;
+  const innerSize = cardSize - pad * 2;
+
+  const distFontSize = Math.max(8, 9.5 * s);
+  const distW = Math.max(cardSize * 0.72, distanceLabel.length * distFontSize * 0.62 + 10 * s);
+  const distH = distFontSize + 6 * s;
+
+  const trimmed = showPhotoLabels !== false ? signLabel?.trim() || '' : '';
+  const labelFontSize = Math.max(9, 10.5 * s);
+  const labelPill =
+    trimmed.length > 0
+      ? {
+          width: Math.min(140 * s, Math.max(cardSize, trimmed.length * labelFontSize * 0.58 + 12 * s)),
+          height: labelFontSize + 6 * s,
+          fontSize: labelFontSize,
+          rx: 5 * s,
+          text: trimmed,
+        }
+      : null;
+
+  return {
+    cardSize,
+    cardOffsetY,
+    cornerRadius,
+    pad,
+    innerSize,
+    distBadge: {
+      width: distW,
+      height: distH,
+      fontSize: distFontSize,
+      rx: 4 * s,
+    },
+    labelPill,
+  };
+}
+
+/**
+ * Draws a normal-size Always-visible Sign on Canvas 2D using the same 56x56 white card
+ * treatment as normal-size Always Photos while preserving Sign icon, distance, and label.
+ */
+export function drawNormalAlwaysSignOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  params: {
+    anchorX: number;
+    anchorY: number;
+    centerX: number;
+    centerY: number;
+    scale: number;
+    signStyle: string;
+    distanceLabel: string;
+    signLabel?: string;
+    showPhotoLabels?: boolean;
+  }
+): void {
+  const {
+    anchorX,
+    anchorY,
+    centerX,
+    centerY,
+    scale,
+    signStyle,
+    distanceLabel,
+    signLabel,
+    showPhotoLabels = true,
+  } = params;
+
+  const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const meta = getSignStyleMeta(signStyle);
+  const layout = computeNormalAlwaysSignLayout(s, distanceLabel, signLabel, showPhotoLabels);
+  const half = layout.cardSize / 2;
+  const cardX = centerX - half;
+  const cardY = centerY - half;
+
+  ctx.save();
+  // Leader line + anchor dot (identical to normal-size Always Photos)
+  ctx.beginPath();
+  ctx.moveTo(anchorX, anchorY);
+  ctx.lineTo(centerX, centerY);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([3, 3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.beginPath();
+  ctx.arc(anchorX, anchorY, 3.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#0f172a';
+  ctx.stroke();
+
+  // 56x56 white rounded card frame (identical to Photo card)
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, layout.cardSize, layout.cardSize, layout.cornerRadius);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#0f172a';
+  ctx.stroke();
+
+  // Inner colored icon container
+  const innerX = cardX + layout.pad;
+  const innerY = cardY + layout.pad;
+  ctx.beginPath();
+  ctx.roundRect(innerX, innerY, layout.innerSize, layout.innerSize, Math.max(2, layout.cornerRadius - 2));
+  ctx.fillStyle = meta.badgeBg;
+  ctx.fill();
+
+  ctx.font = `${Math.round(22 * s)}px sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(meta.icon, centerX, centerY + 1);
+
+  // Route-distance pill badge above card (matching Photo distance pill styling)
+  if (distanceLabel) {
+    const bx = centerX - layout.distBadge.width / 2;
+    const by = cardY - layout.distBadge.height - 4 * s;
+    ctx.beginPath();
+    ctx.roundRect(bx, by, layout.distBadge.width, layout.distBadge.height, layout.distBadge.rx);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(20, 184, 166, 0.7)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${layout.distBadge.fontSize}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(distanceLabel, centerX, by + layout.distBadge.height / 2 + 0.5);
+  }
+
+  // Sign text pill below card (matching Photo label pill styling)
+  if (layout.labelPill) {
+    const lx = centerX - layout.labelPill.width / 2;
+    const ly = cardY + layout.cardSize + 4 * s;
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, layout.labelPill.width, layout.labelPill.height, layout.labelPill.rx);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${layout.labelPill.fontSize}px "Inter", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      layout.labelPill.text,
+      centerX,
+      ly + layout.labelPill.height / 2 + 0.5,
+      layout.labelPill.width - 8 * s
+    );
+  }
+
+  ctx.restore();
+}
+
 /**
  * Draws a non-photo Sign card on Canvas 2D during video export, matching the SVG sign card.
  */

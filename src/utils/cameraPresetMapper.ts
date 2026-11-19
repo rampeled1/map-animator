@@ -40,12 +40,12 @@ export function computeWholeTourFitPadding(
 }
 
 export const FLY_ALONG_MIN_ZOOM = 10.0;
-export const FLY_ALONG_MAX_ZOOM = 16.0;
-export const FLY_ALONG_DEFAULT_ZOOM = 12.0;
+export const FLY_ALONG_MAX_ZOOM = 11.0;
+export const FLY_ALONG_DEFAULT_ZOOM = 10.5;
 
 /**
- * Clamps Fly Along zoom to the safe range [10.0, 16.0] (default 12.0) so the
- * camera neither gets excessively close to the route nor zooms out too far.
+ * Clamps Fly Along zoom to the safe range [10.0, 11.0] (default 10.5) so the
+ * camera never zooms in too close to the route.
  */
 export function clampFlyAlongZoom(zoom?: number): number {
   if (typeof zoom !== 'number' || !Number.isFinite(zoom)) return FLY_ALONG_DEFAULT_ZOOM;

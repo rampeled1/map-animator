@@ -4,6 +4,7 @@ import type {
   RouteSegment,
   RouteStop,
   Scene,
+  ShapingPoint,
 } from '../types/index.ts';
 import { getRoutingProfileForTransport } from '../constants/canonicalTransports.ts';
 
@@ -1873,6 +1874,296 @@ export function preserveSegmentSettings(
   }
 
   return { ok: true, segments: resolved };
+}
+
+/**
+ * Appends a new stop at the end of a canonical route while strictly preserving every
+ * existing segment's routing mode (`creationMode`), `shapingPoints`, `transportType`,
+ * `speedMultiplier`, endpoints, ordering, and `geometry`. Creates only the single new
+ * trailing segment `(prevLastStop.id -> newStop.id)`.
+ */
+export function appendStopPreservingSegments(
+  previousSegments: RouteSegment[],
+  stops: RouteStop[],
+  newStop: RouteStop
+): { ok: true; stops: RouteStop[]; segments: RouteSegment[] } | { ok: false; reason: string } {
+  const nextStops = [...stops, newStop];
+  if (nextStops.length < 2) {
+    return { ok: true, stops: nextStops, segments: [] };
+  }
+
+  const prevLastStop = stops[stops.length - 1];
+  const newTrailingSegment: RouteSegment = {
+    id: `seg-${Date.now()}-${nextStops.length - 2}`,
+    fromStopId: prevLastStop.id,
+    toStopId: newStop.id,
+    transportType: 'car',
+    routingProfile: 'driving',
+    creationMode: 'auto',
+    shapingPoints: [],
+    use3dSymbol: true,
+    status: 'stale',
+    speedMultiplier: DEFAULT_SPEED_MULTIPLIER,
+    geometry: [],
+  };
+
+  // Preserve all existing segments verbatim via preserveSegmentSettings
+  const skeletons: RouteSegment[] = [];
+  for (let i = 0; i < stops.length - 1; i++) {
+    skeletons.push({
+      id: `seg-${Date.now()}-${i}`,
+      fromStopId: stops[i].id,
+      toStopId: stops[i + 1].id,
+      transportType: 'car',
+      routingProfile: 'driving',
+      shapingPoints: [],
+      use3dSymbol: true,
+      status: 'stale',
+      speedMultiplier: DEFAULT_SPEED_MULTIPLIER,
+      geometry: [],
+    });
+  }
+  skeletons.push(newTrailingSegment);
+
+  const preserved = preserveSegmentSettings(previousSegments, skeletons);
+  if (!preserved.ok) {
+    return { ok: false, reason: preserved.reason };
+  }
+  return { ok: true, stops: nextStops, segments: preserved.segments };
+}
+
+function hasValidStopCoords(stop: Pick<RouteStop, 'lng' | 'lat'> | undefined): boolean {
+  return Boolean(
+    stop &&
+      Number.isFinite(stop.lng) &&
+      Number.isFinite(stop.lat) &&
+      (stop.lng !== 0 || stop.lat !== 0)
+  );
+}
+
+/**
+ * Splits a Free Hand segment's `shapingPoints` between `(fromStop -> splitStop)` and
+ * `(splitStop -> toStop)` according to `splitStop`'s closest edge along the control chain
+ * `[fromStop, ...shapingPoints, toStop]`, preserving every shaping dot's ID, coordinates,
+ * and original order. When `splitStop` does not yet have valid coordinates, all shaping
+ * points are retained on `before` so none are lost before the stop is placed.
+ */
+export function splitFreeHandShapingPoints(
+  fromStop: Pick<RouteStop, 'lng' | 'lat'> | undefined,
+  toStop: Pick<RouteStop, 'lng' | 'lat'> | undefined,
+  splitStop: Pick<RouteStop, 'lng' | 'lat'> | undefined,
+  shapingPoints: ShapingPoint[]
+): { before: ShapingPoint[]; after: ShapingPoint[] } {
+  const cloned = (shapingPoints || []).map((sp) => ({ ...sp }));
+  if (cloned.length === 0) {
+    return { before: [], after: [] };
+  }
+  if (!hasValidStopCoords(fromStop) || !hasValidStopCoords(toStop) || !hasValidStopCoords(splitStop)) {
+    return { before: cloned, after: [] };
+  }
+
+  const chain: Array<{ lng: number; lat: number }> = [
+    fromStop as { lng: number; lat: number },
+    ...cloned,
+    toStop as { lng: number; lat: number },
+  ];
+  const target = splitStop as { lng: number; lat: number };
+  const cosLat = Math.cos((target.lat * Math.PI) / 180);
+
+  let bestEdgeIdx = 0;
+  let bestDistSq = Infinity;
+
+  for (let i = 0; i < chain.length - 1; i++) {
+    const a = chain[i];
+    const b = chain[i + 1];
+    const ax = a.lng * cosLat;
+    const ay = a.lat;
+    const bx = b.lng * cosLat;
+    const by = b.lat;
+    const px = target.lng * cosLat;
+    const py = target.lat;
+
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    const t =
+      lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq)) : 0;
+    const projX = ax + t * dx;
+    const projY = ay + t * dy;
+    const distSq = (px - projX) ** 2 + (py - projY) ** 2;
+
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestEdgeIdx = i;
+    }
+  }
+
+  return {
+    before: cloned.slice(0, bestEdgeIdx),
+    after: cloned.slice(bestEdgeIdx),
+  };
+}
+
+/**
+ * Inserts a new stop immediately before the destination stop while preserving all existing
+ * stop names/IDs and all unaffected segments verbatim. For the split trailing segment
+ * `(prevPenultimate -> destination)`, its `creationMode` (`'free'` vs `'auto'`),
+ * `transportType`, and (when `'free'`) `shapingPoints` are preserved across the split.
+ */
+export function insertStopBeforeDestinationPreservingSegments(
+  previousSegments: RouteSegment[],
+  stops: RouteStop[],
+  newStop: RouteStop
+): { ok: true; stops: RouteStop[]; segments: RouteSegment[] } | { ok: false; reason: string } {
+  if (stops.length < 2) {
+    return appendStopPreservingSegments(previousSegments, stops, newStop);
+  }
+
+  const insertIdx = stops.length - 1;
+  const nextStops = [...stops.slice(0, insertIdx), newStop, stops[insertIdx]];
+  const prevPenultimate = stops[insertIdx - 1];
+  const destinationStop = stops[insertIdx];
+
+  const splitSourceSeg = previousSegments.find(
+    (s) => s.fromStopId === prevPenultimate.id && s.toStopId === destinationStop.id
+  );
+  const splitMode = splitSourceSeg?.creationMode === 'free' ? 'free' : 'auto';
+  const splitTransport = splitSourceSeg?.transportType || 'car';
+  const splitProfile =
+    splitSourceSeg?.routingProfile || getRoutingProfileForTransport(splitTransport);
+  const splitShaping =
+    splitMode === 'free'
+      ? splitFreeHandShapingPoints(
+          prevPenultimate,
+          destinationStop,
+          newStop,
+          splitSourceSeg?.shapingPoints || []
+        )
+      : { before: [], after: [] };
+
+  const skeletons: RouteSegment[] = [];
+  for (let i = 0; i < nextStops.length - 1; i++) {
+    const fromStop = nextStops[i];
+    const toStop = nextStops[i + 1];
+    const isFirstHalf = fromStop.id === prevPenultimate.id && toStop.id === newStop.id;
+    const isSecondHalf = fromStop.id === newStop.id && toStop.id === destinationStop.id;
+    const isSplitHalf = isFirstHalf || isSecondHalf;
+
+    skeletons.push({
+      id: `seg-${Date.now()}-${i}`,
+      fromStopId: fromStop.id,
+      toStopId: toStop.id,
+      transportType: isSplitHalf ? splitTransport : 'car',
+      routingProfile: isSplitHalf ? splitProfile : 'driving',
+      ...(isSplitHalf ? { creationMode: splitMode } : {}),
+      shapingPoints: isFirstHalf
+        ? splitShaping.before
+        : isSecondHalf
+          ? splitShaping.after
+          : [],
+      use3dSymbol: true,
+      status: 'stale',
+      speedMultiplier: DEFAULT_SPEED_MULTIPLIER,
+      geometry: [],
+    });
+  }
+
+  const preserved = preserveSegmentSettings(previousSegments, skeletons);
+  if (!preserved.ok) {
+    return { ok: false, reason: preserved.reason };
+  }
+  return { ok: true, stops: nextStops, segments: preserved.segments };
+}
+
+/**
+ * Removes an intermediate stop while preserving every unaffected segment verbatim
+ * (`id`, `creationMode`, `shapingPoints`, `transportType`, `speedMultiplier`, `geometry`, `status`, etc.).
+ * When removing `removedStopId` bridges `incomingSeg` (`A -> removedStopId`) and
+ * `outgoingSeg` (`removedStopId -> B`) into a single new connection `A -> B`:
+ * - The new connection is initialized with the incoming segment's routing mode
+ *   (`incomingSeg.creationMode === 'free' ? 'free' : 'auto'`) and transportType.
+ * - If the incoming segment is `'free'`, all of its existing `shapingPoints` are preserved
+ *   in their original order and coordinates (without copying `outgoingSeg` shaping points).
+ * - If the incoming segment is `'auto'`, `shapingPoints` is `[]`.
+ * - `geometry` starts as `[]` so only the affected connection is recalculated.
+ */
+export function removeStopPreservingSegments(
+  previousSegments: RouteSegment[],
+  stops: RouteStop[],
+  removedStopId: string
+):
+  | {
+      ok: true;
+      stops: RouteStop[];
+      segments: RouteSegment[];
+      joinedPair: { fromStopId: string; toStopId: string };
+    }
+  | { ok: false; reason: string } {
+  const removedIdx = stops.findIndex((s) => s.id === removedStopId);
+  if (removedIdx <= 0 || removedIdx >= stops.length - 1 || stops.length <= 2) {
+    return { ok: false, reason: 'Cannot remove start or destination stop.' };
+  }
+
+  const prevStop = stops[removedIdx - 1];
+  const removedStop = stops[removedIdx];
+  const nextStop = stops[removedIdx + 1];
+  const nextStops = stops.filter((s) => s.id !== removedStopId);
+
+  const incomingSeg = previousSegments.find(
+    (s) => s.fromStopId === prevStop.id && s.toStopId === removedStop.id
+  );
+
+  const joinedMode: 'auto' | 'free' = incomingSeg?.creationMode === 'free' ? 'free' : 'auto';
+  const joinedTransport = incomingSeg?.transportType || 'car';
+  const joinedProfile =
+    incomingSeg?.routingProfile || getRoutingProfileForTransport(joinedTransport);
+  const joinedSpeedMultiplier = clampSpeedMultiplier(incomingSeg?.speedMultiplier);
+  const joinedShapingPoints =
+    joinedMode === 'free'
+      ? (incomingSeg?.shapingPoints || []).map((sp) => ({ ...sp }))
+      : [];
+
+  const skeletons: RouteSegment[] = [];
+  for (let i = 0; i < nextStops.length - 1; i++) {
+    const fromStop = nextStops[i];
+    const toStop = nextStops[i + 1];
+    const isJoined = fromStop.id === prevStop.id && toStop.id === nextStop.id;
+    skeletons.push({
+      id: `seg-${Date.now()}-${i}`,
+      fromStopId: fromStop.id,
+      toStopId: toStop.id,
+      transportType: isJoined ? joinedTransport : 'car',
+      routingProfile: isJoined ? joinedProfile : 'driving',
+      ...(isJoined ? { creationMode: joinedMode } : {}),
+      shapingPoints: isJoined ? joinedShapingPoints : [],
+      use3dSymbol: true,
+      status: 'stale',
+      speedMultiplier: isJoined ? joinedSpeedMultiplier : DEFAULT_SPEED_MULTIPLIER,
+      geometry: [],
+    });
+  }
+
+  const preserved = preserveSegmentSettings(previousSegments, skeletons);
+  if (!preserved.ok) {
+    return { ok: false, reason: preserved.reason };
+  }
+
+  const prevByPair = new Map<string, RouteSegment>();
+  for (const seg of previousSegments) {
+    prevByPair.set(`${seg.fromStopId}\0${seg.toStopId}`, seg);
+  }
+  const finalSegments = preserved.segments.map((seg) => {
+    const isJoined = seg.fromStopId === prevStop.id && seg.toStopId === nextStop.id;
+    if (isJoined) return seg;
+    return prevByPair.get(`${seg.fromStopId}\0${seg.toStopId}`) || seg;
+  });
+
+  return {
+    ok: true,
+    stops: nextStops,
+    segments: finalSegments,
+    joinedPair: { fromStopId: prevStop.id, toStopId: nextStop.id },
+  };
 }
 
 /**

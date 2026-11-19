@@ -27,6 +27,7 @@ export class CatmullRom3DPath {
   private mercatorPoints: THREE.Vector3[] = [];
   private geoDistanceTable: number[] = [];
   private uTable: number[] = [];
+  private sampledPointsTable: RoutePoint[] = [];
   private totalGeoDistanceKm: number = 0;
 
   constructor(points: RoutePoint[]) {
@@ -39,6 +40,7 @@ export class CatmullRom3DPath {
       this.mercatorPoints = [];
       this.geoDistanceTable = [];
       this.uTable = [];
+      this.sampledPointsTable = [];
       this.totalGeoDistanceKm = 0;
       return;
     }
@@ -61,40 +63,50 @@ export class CatmullRom3DPath {
     this.buildDistanceLookup();
   }
 
-  private sampleLngLatAt(u: number): { lng: number; lat: number } {
-    if (!this.curve) return { lng: 0, lat: 0 };
+  private sampleLngLatEleAt(u: number): RoutePoint {
+    if (!this.curve) return { lng: 0, lat: 0, ele: 0 };
     const pos = this.curve.getPointAt(Math.max(0, Math.min(1, u)));
     const lng = (pos.x - 0.5) * 360;
     const latRad = Math.atan(Math.sinh(Math.PI * (1 - 2 * pos.y)));
     const lat = (latRad * 180) / Math.PI;
-    return { lng, lat };
+    const mcScale = maplibregl.MercatorCoordinate.fromLngLat({ lng, lat }, 0).meterInMercatorCoordinateUnits();
+    const ele = mcScale > 0 ? pos.z / mcScale : 0;
+    return { lng, lat, ele };
   }
 
   private buildDistanceLookup() {
     if (!this.curve) {
       this.geoDistanceTable = [];
       this.uTable = [];
+      this.sampledPointsTable = [];
       this.totalGeoDistanceKm = 0;
       return;
     }
     const N = 1000;
     this.geoDistanceTable = new Array(N);
     this.uTable = new Array(N);
+    this.sampledPointsTable = new Array(N);
     this.geoDistanceTable[0] = 0;
     this.uTable[0] = 0;
 
     let accumulated = 0;
-    let prev = this.sampleLngLatAt(0);
+    let prev = this.sampleLngLatEleAt(0);
+    this.sampledPointsTable[0] = prev;
 
     for (let i = 1; i < N; i++) {
       const u = i / (N - 1);
-      const curr = this.sampleLngLatAt(u);
+      const curr = this.sampleLngLatEleAt(u);
       accumulated += haversineDistance(prev, curr);
       this.geoDistanceTable[i] = accumulated;
       this.uTable[i] = u;
+      this.sampledPointsTable[i] = curr;
       prev = curr;
     }
     this.totalGeoDistanceKm = accumulated;
+  }
+
+  public getSampledPathPoints(): RoutePoint[] {
+    return this.sampledPointsTable;
   }
 
   public getSplineParameterAtDistanceProgress(pGeo: number): number {

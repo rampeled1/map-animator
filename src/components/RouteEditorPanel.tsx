@@ -17,6 +17,7 @@ import { validateRouteStops } from '../utils/routeValidation';
 import {
   FLY_ALONG_MIN_ZOOM,
   FLY_ALONG_MAX_ZOOM,
+  FLY_ALONG_DEFAULT_ZOOM,
   clampFlyAlongZoom,
 } from '../utils/cameraPresetMapper';
 import {
@@ -46,7 +47,10 @@ import {
 import {
   DEFAULT_SPEED_MULTIPLIER,
   formatDurationDisplay,
+  insertStopBeforeDestinationPreservingSegments,
   preserveSegmentSettings,
+  removeStopPreservingSegments,
+  splitFreeHandShapingPoints,
   updateSegmentTransportByEndpointPair,
   updateSegmentCreationModeByEndpointPair,
 } from '../utils/routeTiming';
@@ -163,7 +167,7 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   onSetDuration,
   cameraPreset = 'whole_tour',
   onSetCameraPreset,
-  followZoom = 12,
+  followZoom = FLY_ALONG_DEFAULT_ZOOM,
   onSetFollowZoom,
   wholeTourZoomOffset = 0,
   onSetWholeTourZoomOffset,
@@ -500,10 +504,9 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
     });
   };
 
-  const syncCanonicalStops = (updatedStops: JourneyStop[]) => {
-    if (!canonicalRoute || !onUpdateCanonicalRoute) return;
-    const mappedStops: RouteStop[] = updatedStops.map((s, idx) => {
-      const prevStop = canonicalRoute.stops?.find((ps) => ps.id === s.id);
+  const mapJourneyStopsToRouteStops = (updatedStops: JourneyStop[]): RouteStop[] =>
+    updatedStops.map((s, idx) => {
+      const prevStop = canonicalRoute?.stops?.find((ps) => ps.id === s.id);
       let resolvedLng: number = Number.NaN;
       let resolvedLat: number = Number.NaN;
       const trimmedQuery = s.query.trim();
@@ -535,6 +538,10 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       };
     });
 
+  const syncCanonicalStops = (updatedStops: JourneyStop[]) => {
+    if (!canonicalRoute || !onUpdateCanonicalRoute) return;
+    const mappedStops: RouteStop[] = mapJourneyStopsToRouteStops(updatedStops);
+
     const segmentSkeletons: RouteSegment[] = [];
     for (let i = 0; i < mappedStops.length - 1; i++) {
       const fromId = mappedStops[i].id;
@@ -562,11 +569,109 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       return;
     }
 
+    const hasCoords = (s: RouteStop | undefined) =>
+      Boolean(s && !isNaN(s.lng) && !isNaN(s.lat) && (s.lng !== 0 || s.lat !== 0));
+
+    let nextSegments = preserved.segments;
+    let updatedFreeSplit = false;
+
+    for (let idx = 1; idx < mappedStops.length - 1; idx++) {
+      const nextStop = mappedStops[idx];
+      const prevStop = canonicalRoute.stops?.find((ps) => ps.id === nextStop.id);
+      if (hasCoords(nextStop) && !hasCoords(prevStop)) {
+        const segBefore = nextSegments[idx - 1];
+        const segAfter = nextSegments[idx];
+        if (segBefore?.creationMode === 'free' && segAfter?.creationMode === 'free') {
+          const fromStop = mappedStops[idx - 1];
+          const toStop = mappedStops[idx + 1];
+          const combined = [
+            ...(segBefore.shapingPoints || []),
+            ...(segAfter.shapingPoints || []),
+          ];
+          const { before, after } = splitFreeHandShapingPoints(
+            fromStop,
+            toStop,
+            nextStop,
+            combined
+          );
+          const beforeGeom =
+            hasCoords(fromStop) && hasCoords(nextStop)
+              ? buildFreeModeSegmentPoints(fromStop, nextStop, before, segBefore.transportType)
+              : segBefore.geometry;
+          const afterGeom =
+            hasCoords(nextStop) && hasCoords(toStop)
+              ? buildFreeModeSegmentPoints(nextStop, toStop, after, segAfter.transportType)
+              : segAfter.geometry;
+
+          nextSegments = nextSegments.map((s, sIdx) => {
+            if (sIdx === idx - 1) {
+              return {
+                ...s,
+                shapingPoints: before,
+                geometry: beforeGeom,
+                ...(beforeGeom.length >= 2
+                  ? {
+                      distanceMeters: Math.round(
+                        calculateTrackStats(beforeGeom).distanceKm * 1000
+                      ),
+                      status: 'calculated' as const,
+                    }
+                  : {}),
+              };
+            }
+            if (sIdx === idx) {
+              return {
+                ...s,
+                shapingPoints: after,
+                geometry: afterGeom,
+                ...(afterGeom.length >= 2
+                  ? {
+                      distanceMeters: Math.round(
+                        calculateTrackStats(afterGeom).distanceKm * 1000
+                      ),
+                      status: 'calculated' as const,
+                    }
+                  : {}),
+              };
+            }
+            return s;
+          });
+          updatedFreeSplit = true;
+        }
+      }
+    }
+
+    if (updatedFreeSplit) {
+      const allReady = nextSegments.every(
+        (s) => Array.isArray(s.geometry) && s.geometry.length >= 2
+      );
+      const validGeoms = nextSegments
+        .filter((s) => Array.isArray(s.geometry) && s.geometry.length >= 2)
+        .map((s) => s.geometry);
+      const mergedGeom = concatenateSegmentGeometries(validGeoms);
+      onUpdateCanonicalRoute(
+        {
+          ...canonicalRoute,
+          status: allReady ? 'calculated' : 'stale',
+          stops: mappedStops,
+          segments: nextSegments,
+          ...(mergedGeom.length >= 2
+            ? {
+                calculatedGeometry: mergedGeom,
+                stats: calculateTrackStats(mergedGeom),
+              }
+            : {}),
+        },
+        allReady
+      );
+      return;
+    }
+
     onUpdateCanonicalRoute({
       ...canonicalRoute,
       status: 'stale',
       stops: mappedStops,
-      segments: preserved.segments,
+      segments: nextSegments,
     });
   };
 
@@ -623,8 +728,8 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       query: '',
       selectedPlace: null,
     };
-    // Insert before destination
     const current = stopsRef.current;
+    // Insert before destination so destination keeps its own name and the new stop starts empty
     const next = [
       ...current.slice(0, Math.max(1, current.length - 1)),
       newStop,
@@ -632,10 +737,29 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
     ];
     stopsRef.current = next;
     setStops(next);
-    syncCanonicalStops(next);
+
+    if (!canonicalRoute || !onUpdateCanonicalRoute) return;
+    const mappedStops = mapJourneyStopsToRouteStops(next);
+    const mappedNewStop = mappedStops[Math.max(1, mappedStops.length - 2)];
+    const prevStops = mappedStops.filter((s) => s.id !== mappedNewStop.id);
+    const inserted = insertStopBeforeDestinationPreservingSegments(
+      canonicalRoute.segments || [],
+      prevStops,
+      mappedNewStop
+    );
+    if (!inserted.ok) {
+      notify.error(inserted.reason);
+      return;
+    }
+    onUpdateCanonicalRoute({
+      ...canonicalRoute,
+      status: 'stale',
+      stops: inserted.stops,
+      segments: inserted.segments,
+    });
   };
 
-  const handleRemoveStop = (stopId: string) => {
+  const handleRemoveStop = async (stopId: string) => {
     const current = stopsRef.current;
     if (current.length <= 2) return;
     if (
@@ -645,10 +769,147 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
       onSetActiveFreeDrawSegment?.(null);
     }
     onPreviewDestination?.(null);
+    const prevMappedStops = mapJourneyStopsToRouteStops(current);
     const next = current.filter((s) => s.id !== stopId);
     stopsRef.current = next;
     setStops(next);
-    syncCanonicalStops(next);
+
+    if (!canonicalRoute || !onUpdateCanonicalRoute) return;
+    const removed = removeStopPreservingSegments(
+      canonicalRoute.segments || [],
+      prevMappedStops,
+      stopId
+    );
+    if (!removed.ok) {
+      notify.error(removed.reason);
+      return;
+    }
+
+    const { fromStopId, toStopId } = removed.joinedPair;
+    const fromStop = removed.stops.find((s) => s.id === fromStopId);
+    const toStop = removed.stops.find((s) => s.id === toStopId);
+    const joinedSeg = removed.segments.find(
+      (s) => s.fromStopId === fromStopId && s.toStopId === toStopId
+    );
+    const hasValidEndpoints =
+      fromStop &&
+      toStop &&
+      !isNaN(fromStop.lng) &&
+      !isNaN(fromStop.lat) &&
+      !isNaN(toStop.lng) &&
+      !isNaN(toStop.lat) &&
+      (fromStop.lng !== 0 || fromStop.lat !== 0) &&
+      (toStop.lng !== 0 || toStop.lat !== 0);
+
+    if (joinedSeg && hasValidEndpoints && fromStop && toStop) {
+      if (joinedSeg.creationMode === 'free') {
+        const freeGeom = buildFreeModeSegmentPoints(
+          fromStop,
+          toStop,
+          joinedSeg.shapingPoints || [],
+          joinedSeg.transportType
+        );
+        const freeDistM = Math.round(calculateTrackStats(freeGeom).distanceKm * 1000);
+        const nextSegments = removed.segments.map((s) =>
+          s.fromStopId === fromStopId && s.toStopId === toStopId
+            ? {
+                ...s,
+                geometry: freeGeom,
+                distanceMeters: freeDistM,
+                status: 'calculated' as const,
+              }
+            : s
+        );
+        const allReady = nextSegments.every(
+          (s) => Array.isArray(s.geometry) && s.geometry.length >= 2
+        );
+        const validGeoms = nextSegments
+          .filter((s) => Array.isArray(s.geometry) && s.geometry.length >= 2)
+          .map((s) => s.geometry);
+        const mergedGeom = concatenateSegmentGeometries(validGeoms);
+        onUpdateCanonicalRoute(
+          {
+            ...canonicalRoute,
+            status: allReady ? 'calculated' : 'stale',
+            stops: removed.stops,
+            segments: nextSegments,
+            ...(mergedGeom.length >= 2
+              ? {
+                  calculatedGeometry: mergedGeom,
+                  stats: calculateTrackStats(mergedGeom),
+                }
+              : {}),
+          },
+          allReady
+        );
+        return;
+      }
+
+      // Joined connection is Auto: update stops/segments immediately, then recalculate only the new Auto connection
+      onUpdateCanonicalRoute({
+        ...canonicalRoute,
+        status: 'stale',
+        stops: removed.stops,
+        segments: removed.segments,
+      });
+
+      try {
+        setIsBuildingRoute(true);
+        const autoRes = await buildJourneyWithSegments(
+          [fromStop, toStop],
+          [joinedSeg.transportType],
+          [{ transportType: joinedSeg.transportType, creationMode: 'auto' }]
+        );
+        const autoSegGeom = autoRes.segmentGeometries[0] || autoRes.points;
+        if (autoSegGeom.length >= 2) {
+          const autoDistM = Math.round(calculateTrackStats(autoSegGeom).distanceKm * 1000);
+          const nextSegments = removed.segments.map((s) =>
+            s.fromStopId === fromStopId && s.toStopId === toStopId
+              ? {
+                  ...s,
+                  geometry: autoSegGeom,
+                  distanceMeters: autoDistM,
+                  status: 'calculated' as const,
+                }
+              : s
+          );
+          const allReady = nextSegments.every(
+            (s) => Array.isArray(s.geometry) && s.geometry.length >= 2
+          );
+          const validGeoms = nextSegments
+            .filter((s) => Array.isArray(s.geometry) && s.geometry.length >= 2)
+            .map((s) => s.geometry);
+          const mergedGeom = concatenateSegmentGeometries(validGeoms);
+          onUpdateCanonicalRoute(
+            {
+              ...canonicalRoute,
+              status: allReady ? 'calculated' : 'stale',
+              stops: removed.stops,
+              segments: nextSegments,
+              ...(mergedGeom.length >= 2
+                ? {
+                    calculatedGeometry: mergedGeom,
+                    stats: calculateTrackStats(mergedGeom),
+                  }
+                : {}),
+            },
+            allReady
+          );
+        }
+      } catch {
+        // Keep stale state already applied above
+      } finally {
+        setIsBuildingRoute(false);
+      }
+      return;
+    }
+
+    onUpdateCanonicalRoute({
+      ...canonicalRoute,
+      status: 'stale',
+      stops: removed.stops,
+      segments: removed.segments,
+    });
   };
 
   const routeErrorNotifIdRef = useRef<string | null>(null);

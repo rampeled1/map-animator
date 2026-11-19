@@ -609,13 +609,28 @@ export function buildScenePhotoSchedule(params: {
 }
 
 /**
- * Pure deterministic lookup of the active photo presentation at `localTimeSec`.
- * Guaranteed to return at most 1 photo, identical across forward playback, backward scrubbing,
- * seeking, restart, and export.
+ * Returns all Photos and Signs whose individual `triggerMode` is `'always'`
+ * (excluding photo signs without a `photoUrl`).
+ */
+export function getAlwaysVisibleSigns(signs: MapSign[] | undefined | null): MapSign[] {
+  if (!Array.isArray(signs) || signs.length === 0) return [];
+  return signs.filter(
+    (s) => s.triggerMode === 'always' && (s.style === 'photo' ? Boolean(s.photoUrl) : true)
+  );
+}
+
+/**
+ * Pure deterministic lookup of the active photo/sign presentation at `localTimeSec`.
+ * Guaranteed to return at most 1 item, identical across forward playback, backward scrubbing,
+ * seeking, restart, and export, and across both `'fly_along'` and `'whole_tour'`.
+ * - `'always'` items smoothly return to normal size (`enlargeProgress: 1 -> 0`, `opacity: 1`)
+ *   when their highlight duration ends instead of fading out.
+ * - `'onPassed'` and `'whilePassing'` items fade out smoothly when their display duration ends.
  */
 export function evaluatePhotoPresentationAtTime(
   schedule: ScenePhotoSchedule | null | undefined,
-  localTimeSec: number
+  localTimeSec: number,
+  _cameraPreset: CameraModePreset = 'fly_along'
 ): ActivePhotoPresentation | null {
   if (!schedule || schedule.items.length === 0) return null;
   if (!Number.isFinite(localTimeSec) || localTimeSec < 0) return null;
@@ -625,6 +640,7 @@ export function evaluatePhotoPresentationAtTime(
 
   for (const item of schedule.items) {
     if (localTimeSec >= item.tStartSec && localTimeSec < item.tExitEndSec) {
+      const isAlways = item.sign.triggerMode === 'always';
       if (localTimeSec < item.tShowEndSec) {
         const rawEnlarge =
           item.enlargeDurationSec > 0
@@ -644,6 +660,17 @@ export function evaluatePhotoPresentationAtTime(
 
       const rawExit = (localTimeSec - item.tShowEndSec) / PHOTO_EXIT_DURATION_SEC;
       const exitProgress = smoothstep(rawExit);
+      if (isAlways) {
+        return {
+          item,
+          phase: 'exiting',
+          enlargeProgress: 1 - exitProgress,
+          exitProgress,
+          opacity: 1,
+          leaderOpacity: exitProgress,
+          scaleFactor: 1,
+        };
+      }
       return {
         item,
         phase: 'exiting',
@@ -676,15 +703,17 @@ export function computePhotoLayout(params: {
   cameraPreset?: CameraModePreset;
   imageAspectRatio?: number;
   anchorPos: { x: number; y: number } | null;
+  targetSizeOverride?: { width: number; height: number; startOffsetY?: number };
 }): PhotoLayoutRect {
   const {
     presentation,
     frame,
     scale,
     hasCompass,
-    cameraPreset = 'fly_along',
+    cameraPreset: _cameraPreset = 'fly_along',
     imageAspectRatio = 1,
     anchorPos,
+    targetSizeOverride,
   } = params;
 
   const safeAspect =
@@ -702,7 +731,9 @@ export function computePhotoLayout(params: {
     return { w: longest * safeAspect, h: longest };
   };
 
-  const targetDims = computeDims(targetLongestSide);
+  const targetDims = targetSizeOverride
+    ? { w: targetSizeOverride.width, h: targetSizeOverride.height }
+    : computeDims(targetLongestSide);
   const startDims = computeDims(startLongestSide);
 
   const u = presentation.enlargeProgress;
@@ -746,24 +777,21 @@ export function computePhotoLayout(params: {
     anchorX = anchorPos.x;
     anchorY = anchorPos.y;
     const rawStartCenterX = anchorPos.x;
-    const rawStartCenterY = anchorPos.y - 65 * scale;
+    const rawStartCenterY = anchorPos.y - (targetSizeOverride?.startOffsetY ?? 65 * scale);
 
-    let targetCenterX = fixedCenterX;
-    let targetCenterY = fixedCenterY;
+    // Anchor enlarged card near its geographic route position in both Whole Route and Fly Along
+    const markerGap = Math.max(16, 24 * scale);
+    const aboveCenterY = anchorPos.y - (targetDims.h / 2 + markerGap);
+    const belowCenterY = anchorPos.y + (targetDims.h / 2 + markerGap);
 
-    if (cameraPreset === 'whole_tour') {
-      const markerGap = Math.max(16, 24 * scale);
-      const aboveCenterY = anchorPos.y - (targetDims.h / 2 + markerGap);
-      const belowCenterY = anchorPos.y + (targetDims.h / 2 + markerGap);
-
-      targetCenterX = Math.max(minCenterX, Math.min(maxCenterX, anchorPos.x));
-      if (aboveCenterY >= minCenterY) {
-        targetCenterY = Math.min(maxCenterY, aboveCenterY);
-      } else if (belowCenterY <= maxCenterY) {
-        targetCenterY = Math.max(minCenterY, belowCenterY);
-      } else {
-        targetCenterY = Math.max(minCenterY, Math.min(maxCenterY, aboveCenterY));
-      }
+    const targetCenterX = Math.max(minCenterX, Math.min(maxCenterX, anchorPos.x));
+    let targetCenterY: number;
+    if (aboveCenterY >= minCenterY) {
+      targetCenterY = Math.min(maxCenterY, aboveCenterY);
+    } else if (belowCenterY <= maxCenterY) {
+      targetCenterY = Math.max(minCenterY, belowCenterY);
+    } else {
+      targetCenterY = Math.max(minCenterY, Math.min(maxCenterY, aboveCenterY));
     }
 
     centerX = lerp(rawStartCenterX, targetCenterX, u);

@@ -49,6 +49,7 @@ export interface RouteSegment {
   distanceMeters?: number;
   durationSeconds?: number;
   speedMultiplier?: number;
+  disconnectedFromPrev?: boolean;
   geometry: RoutePoint[];
   errorMessage?: string;
 }
@@ -197,6 +198,7 @@ export interface RoutePoint {
   time?: number; // Epoch timestamp in ms
   pauseSec?: number; // Pause duration in seconds (0.5 - 20s)
   sharpCorner?: boolean;
+  disconnectedFromPrev?: boolean;
 }
 
 export interface RouteLeg {

@@ -10,6 +10,8 @@ import {
   ensureTitleFontLoaded,
   computeInfoCardLayout,
   buildInfoCardTelemetryText,
+  computeNormalAlwaysSignLayout,
+  drawNormalAlwaysSignOnCanvas,
 } from './overlayVisuals.ts';
 
 describe('Stage 1 — Visual Controls (Transparency, Scaling, Title Fonts, Info Card)', () => {
@@ -85,5 +87,62 @@ describe('Stage 1 — Visual Controls (Transparency, Scaling, Title Fonts, Info 
       progressRatio: 0.5,
     });
     assert.equal(text, '50.0 km');
+  });
+
+  it('computes and draws normal-size Always Signs with 56x56 Photo card dimensions, -65 offset, icon, 0.1 km distance, and label', () => {
+    const layout = computeNormalAlwaysSignLayout(1, '0.1 km', 'Base Camp', true);
+    assert.equal(layout.cardSize, 56);
+    assert.equal(layout.cardOffsetY, -65);
+    assert.equal(layout.cornerRadius, 8);
+    assert.equal(layout.pad, 3);
+    assert.equal(layout.innerSize, 50);
+    assert.equal(layout.labelPill?.text, 'Base Camp');
+
+    const hiddenLabelLayout = computeNormalAlwaysSignLayout(1, '0.1 km', 'Base Camp', false);
+    assert.equal(hiddenLabelLayout.labelPill, null);
+
+    // Verify Canvas 2D export helper draws leader line, 56x56 card, icon, distance, and label
+    const drawnTexts: string[] = [];
+    const roundRects: Array<[number, number, number, number]> = [];
+    const fakeCtx = {
+      save() {},
+      restore() {},
+      beginPath() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      stroke() {},
+      fill() {},
+      setLineDash() {},
+      roundRect(x: number, y: number, w: number, h: number) {
+        roundRects.push([x, y, w, h]);
+      },
+      fillText(t: string) {
+        drawnTexts.push(t);
+      },
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+    } as unknown as CanvasRenderingContext2D;
+
+    drawNormalAlwaysSignOnCanvas(fakeCtx, {
+      anchorX: 200,
+      anchorY: 300,
+      centerX: 200,
+      centerY: 235,
+      scale: 1,
+      signStyle: 'camp',
+      distanceLabel: '0.1 km',
+      signLabel: 'Base Camp',
+      showPhotoLabels: true,
+    });
+
+    assert.ok(roundRects.some(([, , w, h]) => w === 56 && h === 56));
+    assert.ok(drawnTexts.includes('⛺'));
+    assert.ok(drawnTexts.includes('0.1 km'));
+    assert.ok(drawnTexts.includes('Base Camp'));
   });
 });

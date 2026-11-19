@@ -69,6 +69,8 @@ import {
   buildInfoCardTelemetryText,
   drawPhotoBadgesOnCanvas,
   drawSignCardOnCanvas,
+  drawNormalAlwaysSignOnCanvas,
+  computeSignCardLayout,
   drawMapCreditOnCanvas,
 } from '../utils/overlayVisuals';
 import { calculateTrackStats } from '../utils/gpxParser';
@@ -84,6 +86,7 @@ import {
   evaluatePhotoPresentationAtTime,
   computePhotoLayout,
   formatPhotoDistanceKm,
+  getAlwaysVisibleSigns,
 } from '../utils/photoTimeline';
 import { notify, dismissNotification } from '../utils/notificationStore';
 import {
@@ -461,7 +464,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   const mapLabels = activeScene?.mapLabels ?? true;
   const labelLang = activeScene?.labelLang ?? '';
   const regions = activeScene?.regions ?? false;
-  const terrain = activeScene?.terrain ?? false;
   const selectedExtraTheme = MORE_THEMES_LIST.find((t) => t.id === activeScene?.mapThemeId);
 
   // Active camera keyframe block resolution
@@ -498,6 +500,30 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   }, [canonicalRoute, project.scenes, projectFps]);
   const precomputedProjectTimelineRef = useRef(precomputedProjectTimeline);
   precomputedProjectTimelineRef.current = precomputedProjectTimeline;
+
+  const resolveSceneTimelineContext = (
+    sceneIdx: number,
+    localTimeSec: number,
+    precomputedOverride = precomputedProjectTimelineRef.current,
+    scenesList = projectRef.current.scenes
+  ) => {
+    if (!precomputedOverride || !precomputedOverride.ok) {
+      return null;
+    }
+    const globalTimeSec = getGlobalTimeForScene(scenesList, sceneIdx, localTimeSec);
+    const state = lookupProjectTimelineState(precomputedOverride, globalTimeSec);
+    if (!state.ok) return null;
+    return {
+      phase: state.phase,
+      sceneIndex: state.sceneIndex,
+      localTimeSec: state.localTime,
+      routeClockSec: state.routeClockSec,
+      totalRouteDurationSec: state.totalRouteDurationSec,
+      routeDistanceProgress: state.routeDistanceProgress,
+      activeSegmentIndex: state.activeSegmentIndex,
+      segmentTimings: precomputedOverride.segmentTimings,
+    };
+  };
 
   const resolveSceneRouteDistanceProgress = (
     sceneIdx: number,
@@ -722,6 +748,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         previewRafRef.current = null;
         mapViewerRef.current?.updatePlaybackFrame({
           progress: resolveQuickPreviewRouteProgress(1),
+          timelineState: resolveSceneTimelineContext(activeSceneIndex, durationSec),
           currentTime: durationSec,
           dtSec: deltaSec,
           rafTime: now,
@@ -736,6 +763,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         // High-frequency 60Hz update directly to MapViewer (camera, vehicle, SVG route)
         mapViewerRef.current?.updatePlaybackFrame({
           progress: resolveQuickPreviewRouteProgress(nextProgress),
+          timelineState: resolveSceneTimelineContext(activeSceneIndex, nextProgress * durationSec),
           currentTime: nextProgress * durationSec,
           dtSec: deltaSec,
           rafTime: now,
@@ -754,6 +782,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     previewRafRef.current = requestAnimationFrame(tick);
     mapViewerRef.current?.updatePlaybackFrame({
       progress: resolveQuickPreviewRouteProgress(previewProgressRef.current),
+      timelineState: resolveSceneTimelineContext(
+        activeSceneIndex,
+        previewProgressRef.current * durationSec
+      ),
       dtSec: 0,
       rafTime: previewLastTimeRef.current,
       isPlaying: false,
@@ -789,6 +821,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     const progress = resolveSceneRouteDistanceProgress(activeSceneIndex, clamped);
     mapViewerRef.current?.updatePlaybackFrame({
       progress,
+      timelineState: resolveSceneTimelineContext(activeSceneIndex, clamped),
       currentTime: clamped,
       dtSec: 0,
       rafTime: performance.now(),
@@ -817,6 +850,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         setIsPlaying(false);
         mapViewerRef.current?.updatePlaybackFrame({
           progress: resolveSceneRouteDistanceProgress(activeSceneIndex, duration),
+          timelineState: resolveSceneTimelineContext(activeSceneIndex, duration),
           currentTime: duration,
           dtSec: deltaSec,
           rafTime: now,
@@ -836,6 +870,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       // High-frequency 60Hz update directly to MapViewer (camera, vehicle, SVG route)
       mapViewerRef.current?.updatePlaybackFrame({
         progress,
+        timelineState: resolveSceneTimelineContext(activeSceneIndex, nextTime),
         currentTime: nextTime,
         dtSec: deltaSec,
         rafTime: now,
@@ -853,6 +888,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
     frameId = requestAnimationFrame(loop);
     mapViewerRef.current?.updatePlaybackFrame({
       progress: resolveSceneRouteDistanceProgress(
+        activeSceneIndex,
+        currentTimeRef.current
+      ),
+      timelineState: resolveSceneTimelineContext(
         activeSceneIndex,
         currentTimeRef.current
       ),
@@ -900,7 +939,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       mapLabels: currentActiveScene.mapLabels,
       labelLang: currentActiveScene.labelLang,
       regions: currentActiveScene.regions,
-      terrain: currentActiveScene.terrain,
       camera: currentActiveScene.camera ? { ...currentActiveScene.camera } : undefined,
       signs: [],
       cameraBlocks: [],
@@ -1918,6 +1956,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
       );
       exportMapViewerRef.current?.updatePlaybackFrame({
         progress: initialRouteProgress,
+        timelineState: resolveSceneTimelineContext(
+          cfg.initialSceneIndex,
+          0,
+          exportPrecomputedTimeline,
+          scenesSnapshot
+        ),
         currentTime: 0,
         dtSec: 0,
         rafTime: performance.now(),
@@ -2012,6 +2056,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           );
           exportMapViewerRef.current?.updatePlaybackFrame({
             progress: exportRouteProgress,
+            timelineState: resolveSceneTimelineContext(
+              resolved.sceneIndex,
+              resolved.localTime,
+              exportPrecomputedTimeline,
+              scenesSnapshot
+            ),
             currentTime: resolved.localTime,
             dtSec,
             rafTime,
@@ -2082,7 +2132,94 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           }
 
           const schedule = exportSceneSchedules[resolved.sceneIndex];
-          const presentation = evaluatePhotoPresentationAtTime(schedule, resolved.localTime);
+          const presentation = evaluatePhotoPresentationAtTime(
+            schedule,
+            resolved.localTime,
+            cameraPreset
+          );
+          const highlightedSignId = presentation ? presentation.item.sign.id : null;
+          const frame = expFrame;
+          const scale = expScale;
+
+          // Draw persistent Always-visible Photos & Signs at normal size (skipping any item currently highlighted in Fly Along)
+          const alwaysSigns = getAlwaysVisibleSigns(expScene?.signs);
+          if (alwaysSigns.length > 0) {
+            const clusterCounts = new Map<string, number>();
+            for (const aSign of alwaysSigns) {
+              const key = `${aSign.lng.toFixed(4)},${aSign.lat.toFixed(4)}`;
+              const idxInCluster = clusterCounts.get(key) || 0;
+              clusterCounts.set(key, idxInCluster + 1);
+              if (aSign.id === highlightedSignId) continue;
+
+              const rawA =
+                exportMapViewerRef.current?.getProjectedPoint?.(aSign.lng, aSign.lat) ?? null;
+              if (!rawA || !Number.isFinite(rawA.x) || !Number.isFinite(rawA.y)) continue;
+              const ax = rawA.x * projScaleX;
+              const ay = rawA.y * projScaleY;
+              const fanDx = idxInCluster * 18 * scale;
+              const fanDy = -idxInCluster * 14 * scale;
+
+              if (aSign.style === 'photo' && aSign.photoUrl) {
+                const aImg = decodedPhotoImages.get(aSign.id);
+                if (!aImg || !aImg.complete || aImg.naturalWidth <= 0) continue;
+                const cx = ax + fanDx;
+                const cy = ay - 65 * scale + fanDy;
+                const cardSize = 56 * scale;
+                const r = 8 * scale;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(ax, ay);
+                ctx.lineTo(cx, cy);
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 1.8;
+                ctx.setLineDash([3, 3]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+
+                ctx.beginPath();
+                ctx.arc(ax, ay, 3.5, 0, Math.PI * 2);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.lineWidth = 1.5;
+                ctx.strokeStyle = '#0f172a';
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.roundRect(cx - cardSize / 2, cy - cardSize / 2, cardSize, cardSize, r);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#0f172a';
+                ctx.stroke();
+
+                const pad = 3 * scale;
+                const imgSize = cardSize - pad * 2;
+                ctx.beginPath();
+                ctx.roundRect(cx - imgSize / 2, cy - imgSize / 2, imgSize, imgSize, Math.max(2, r - 2));
+                ctx.clip();
+                ctx.drawImage(aImg, cx - imgSize / 2, cy - imgSize / 2, imgSize, imgSize);
+                ctx.restore();
+              } else {
+                const cx = ax + fanDx;
+                const cy = ay - 65 * scale + fanDy;
+                const scheduledMatch = schedule?.items.find((it) => it.sign.id === aSign.id);
+                const distKm = scheduledMatch?.routeDistanceKm ?? aSign.routeDistanceKm ?? 0;
+                drawNormalAlwaysSignOnCanvas(ctx, {
+                  anchorX: ax,
+                  anchorY: ay,
+                  centerX: cx,
+                  centerY: cy,
+                  scale,
+                  signStyle: aSign.style,
+                  distanceLabel: formatPhotoDistanceKm(distKm),
+                  signLabel: aSign.text,
+                  showPhotoLabels: expScene?.overlays?.showPhotoLabels !== false,
+                });
+              }
+            }
+          }
+
           if (!presentation) return;
 
           const sign = presentation.item.sign;
@@ -2092,13 +2229,21 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             return;
           }
 
-          const frame = expFrame;
-          const scale = expScale;
           const rawAnchor =
             exportMapViewerRef.current?.getProjectedPoint?.(sign.lng, sign.lat) ?? null;
           const anchorPos = rawAnchor
             ? { x: rawAnchor.x * projScaleX, y: rawAnchor.y * projScaleY }
             : null;
+
+          const targetSignLayout =
+            cameraPreset === 'whole_tour' && !isPhotoSign
+              ? computeSignCardLayout(
+                  scale * 1.45,
+                  formatPhotoDistanceKm(presentation.item.routeDistanceKm),
+                  sign.text,
+                  expScene?.overlays?.showPhotoLabels !== false
+                )
+              : null;
 
           const layout = computePhotoLayout({
             presentation,
@@ -2108,6 +2253,15 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             cameraPreset,
             imageAspectRatio: img ? img.naturalWidth / img.naturalHeight : 1,
             anchorPos,
+            ...(targetSignLayout
+              ? {
+                  targetSizeOverride: {
+                    width: targetSignLayout.width,
+                    height: targetSignLayout.height,
+                    startOffsetY: 65 * scale,
+                  },
+                }
+              : {}),
           });
 
           ctx.save();
@@ -2183,10 +2337,11 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               showPhotoLabels: expScene?.overlays?.showPhotoLabels !== false,
             });
           } else {
+            const signDrawScale = scale * (1 + 0.45 * presentation.enlargeProgress);
             drawSignCardOnCanvas(ctx, {
               centerX: layout.centerX,
               centerY: layout.centerY,
-              scale,
+              scale: signDrawScale,
               opacity: layout.opacity,
               signStyle: sign.style,
               distanceLabel: formatPhotoDistanceKm(presentation.item.routeDistanceKm),
@@ -2402,12 +2557,6 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                   desc: 'Draw political and regional boundaries',
                   checked: regions,
                   onToggle: () => updateActiveScene({ regions: !regions }),
-                },
-                {
-                  label: '3D mountains',
-                  desc: 'Elevate terrain and hillshading in 3D',
-                  checked: terrain,
-                  onToggle: () => updateActiveScene({ terrain: !terrain }),
                 },
               ].map((item) => (
                 <button
@@ -3277,7 +3426,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             mapLabels={mapLabels}
             labelLang={labelLang || undefined}
             regions={regions}
-            terrain={terrain}
+            terrain={false}
             aspect={project.aspect}
             aspectRatio={aspectRatio}
             size={project.size}
@@ -3293,6 +3442,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                 ? quickPreviewDistanceProgress
                 : fullPreviewRouteProgress
             }
+            timelineState={resolveSceneTimelineContext(
+              activeSceneIndex,
+              quickPreviewState !== 'idle' ? quickPreviewProgress * duration : currentTime,
+              precomputedProjectTimeline,
+              project.scenes
+            )}
             overlays={activeScene.overlays}
             cameraMode={cameraMode}
             cameraPreset={cameraPreset}
@@ -3372,7 +3527,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               mapLabels={expScene.mapLabels ?? true}
               labelLang={expScene.labelLang || undefined}
               regions={expScene.regions ?? false}
-              terrain={expScene.terrain ?? false}
+              terrain={false}
               aspect={exportConfig.aspectRatio}
               aspectRatio={exportConfig.aspectRatio}
               size={project.size}
@@ -3383,6 +3538,12 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               currentTime={exportSceneTime}
               duration={expScene.duration || 15}
               routeProgress={resolveSceneRouteDistanceProgress(
+                exportSceneIndex,
+                exportSceneTime,
+                precomputedProjectTimeline,
+                project.scenes
+              )}
+              timelineState={resolveSceneTimelineContext(
                 exportSceneIndex,
                 exportSceneTime,
                 precomputedProjectTimeline,
@@ -3700,7 +3861,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                   <div className="space-y-1">
                     <h3 className="font-bold text-sm text-[var(--accent)]">2. Map</h3>
                     <p className="text-[var(--muted)]">
-                      Pick a map theme: the primary ones in view or More for twenty others (Old Atlas, Swiss Topo, Blueprint, Military 1930s army map, Neon Night, etc.). Toggle place names in 40 languages, region borders, and 3D terrain elevation.
+                      Pick a map theme: the primary ones in view or More for twenty others (Old Atlas, Swiss Topo, Blueprint, Military 1930s army map, Neon Night, etc.). Toggle place names in 40 languages and region borders.
                     </p>
                   </div>
 

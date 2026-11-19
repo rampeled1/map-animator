@@ -20,7 +20,9 @@ import {
   buildScenePhotoSchedule,
   evaluatePhotoPresentationAtTime,
   computePhotoLayout,
+  getAlwaysVisibleSigns,
 } from './photoTimeline.ts';
+import { computeSignCardLayout } from './overlayVisuals.ts';
 
 function makeStop(id: string, lng: number, lat: number): RouteStop {
   return {
@@ -331,6 +333,7 @@ describe('Photo Animation & Display — Hybrid Sizing, Timing Parity & 10-Photo 
     ];
 
     for (const frame of frames) {
+      const anchor = { x: frame.width * 0.35, y: frame.height * 0.65 };
       const layout = computePhotoLayout({
         presentation: pres,
         frame,
@@ -338,19 +341,21 @@ describe('Photo Animation & Display — Hybrid Sizing, Timing Parity & 10-Photo 
         hasCompass: true,
         cameraPreset: 'fly_along',
         imageAspectRatio: 4 / 3,
-        anchorPos: { x: 200, y: 500 },
+        anchorPos: anchor,
       });
       assert.equal(Math.round(Math.max(layout.width, layout.height)), 540);
       assert.equal(Math.round(layout.height), 405); // 4:3 aspect ratio preserved
-      // Fly Along: positioned in fixed top-right area below compass (compass bottom ~78px)
-      assert.ok(layout.centerX > frame.width / 2);
-      assert.ok(layout.centerY - layout.height / 2 >= 70);
+      // Fly Along: anchored near its geographic route position above/below marker
+      assert.ok(Math.abs(layout.centerX - anchor.x) < layout.width);
+      assert.ok(layout.centerY + layout.height / 2 < anchor.y || layout.centerY - layout.height / 2 > anchor.y);
       // Strictly inside video frame
+      assert.ok(layout.centerX - layout.width / 2 >= 0);
       assert.ok(layout.centerX + layout.width / 2 <= frame.width);
+      assert.ok(layout.centerY - layout.height / 2 >= 0);
       assert.ok(layout.centerY + layout.height / 2 <= frame.height);
     }
 
-    // Fly Along: remains fixed even when camera moves the anchor point
+    // Fly Along: updates position with geographic anchor as camera moves (matching Whole Route)
     const flyPosA = computePhotoLayout({
       presentation: pres,
       frame: frames[0],
@@ -358,7 +363,7 @@ describe('Photo Animation & Display — Hybrid Sizing, Timing Parity & 10-Photo 
       hasCompass: true,
       cameraPreset: 'fly_along',
       imageAspectRatio: 4 / 3,
-      anchorPos: { x: 150, y: 400 },
+      anchorPos: { x: 400, y: 700 },
     });
     const flyPosB = computePhotoLayout({
       presentation: pres,
@@ -367,10 +372,11 @@ describe('Photo Animation & Display — Hybrid Sizing, Timing Parity & 10-Photo 
       hasCompass: true,
       cameraPreset: 'fly_along',
       imageAspectRatio: 4 / 3,
-      anchorPos: { x: 850, y: 700 },
+      anchorPos: { x: 850, y: 650 },
     });
-    assert.equal(flyPosA.centerX, flyPosB.centerX);
-    assert.equal(flyPosA.centerY, flyPosB.centerY);
+    assert.equal(flyPosA.centerX, 400);
+    assert.equal(flyPosB.centerX, 850);
+    assert.ok(flyPosA.centerY !== flyPosB.centerY);
 
     // Whole Tour: settles near its geographic anchor, avoids covering the marker, and moves with the map
     const wholeA = computePhotoLayout({
@@ -508,5 +514,195 @@ describe('Photo Animation & Display — Hybrid Sizing, Timing Parity & 10-Photo 
     const s12 = getPhotoLimitStatus(twelvePhotos, 2);
     assert.equal(s12.atLimit, true);
     assert.equal(s12.allowedToAdd, 0);
+  });
+
+  it('keeps Always Photos & Signs persistently visible, returns them smoothly to normal size in Fly Along, and disables enlargement in Whole Route', () => {
+    const { route, points, totalKm } = makeStraightRoute(10);
+    const scene = makeScene('sc1', 30);
+    const calc = applyTotalDurationCalculatedRouteTiming({
+      nextRoute: route,
+      scenes: [scene],
+      fps: 30,
+    });
+    assert.equal(calc.ok, true);
+    if (!calc.ok) return;
+
+    const precomputed = precomputeProjectTimeline(calc.route, calc.scenes, 30);
+
+    const alwaysPhoto = makePhotoSign('p-always', {
+      routeDistanceKm: totalKm * 0.2,
+      triggerMode: 'always',
+      pauseSec: 2,
+    });
+    const passedPhoto = makePhotoSign('p-passed', {
+      routeDistanceKm: totalKm * 0.21, // closely positioned to test queue serialization
+      triggerMode: 'onPassed',
+      pauseSec: 2,
+    });
+    const alwaysSign: MapSign = {
+      id: 's-always',
+      lng: 0.05,
+      lat: 0,
+      text: 'Base Camp',
+      style: 'camp',
+      triggerMode: 'always',
+      pauseSec: 3,
+      size: 1,
+      routeDistanceKm: totalKm * 0.5,
+    };
+    const passingSign: MapSign = {
+      id: 's-passing',
+      lng: 0.07,
+      lat: 0,
+      text: 'Summit',
+      style: 'pin',
+      triggerMode: 'whilePassing',
+      pauseSec: 1,
+      size: 1,
+      routeDistanceKm: totalKm * 0.7,
+    };
+
+    const allSigns = [passingSign, alwaysPhoto, alwaysSign, passedPhoto];
+
+    // 1. Only Always items (with valid photoUrl for photos) are persistently visible
+    const alwaysVisible = getAlwaysVisibleSigns(allSigns);
+    assert.deepEqual(
+      alwaysVisible.map((s) => s.id),
+      ['p-always', 's-always']
+    );
+
+    // 2. Existing shared queue ordering is preserved (sorted by routeDistanceKm, no overlaps, no skipped closely-spaced items)
+    const sched = buildScenePhotoSchedule({
+      signs: allSigns,
+      routePoints: points,
+      totalRouteDistanceKm: totalKm,
+      precomputedTimeline: precomputed,
+      sceneIndex: 0,
+      sceneDurationSec: 30,
+      unit: 'metric',
+    });
+    assert.deepEqual(
+      sched.items.map((i) => i.sign.id),
+      ['p-always', 'p-passed', 's-always', 's-passing']
+    );
+    assert.ok(sched.items[1].tStartSec >= sched.items[0].tExitEndSec - 1e-9);
+    assert.equal(sched.items[0].displayDurationSec, 2);
+    assert.equal(sched.items[2].displayDurationSec, 3);
+    assert.equal(sched.items[3].displayDurationSec, 1);
+
+    // 3. Fly Along: Always photo enlarges, holds, and smoothly returns to normal size (enlargeProgress -> 0, opacity === 1)
+    const pAlwaysItem = sched.items[0];
+    const duringHold = evaluatePhotoPresentationAtTime(
+      sched,
+      pAlwaysItem.tStartSec + pAlwaysItem.enlargeDurationSec + 0.1,
+      'fly_along'
+    );
+    assert.ok(duringHold);
+    assert.equal(duringHold.enlargeProgress, 1);
+    assert.equal(duringHold.opacity, 1);
+
+    const duringReturn = evaluatePhotoPresentationAtTime(
+      sched,
+      pAlwaysItem.tShowEndSec + PHOTO_EXIT_DURATION_SEC * 0.5,
+      'fly_along'
+    );
+    assert.ok(duringReturn);
+    assert.equal(duringReturn.phase, 'exiting');
+    assert.equal(duringReturn.opacity, 1); // Always never fades out!
+    assert.ok(duringReturn.enlargeProgress < 1 && duringReturn.enlargeProgress > 0);
+    assert.equal(duringReturn.scaleFactor, 1);
+
+    // 4. Fly Along: Always sign also returns smoothly to normal size with opacity === 1
+    const sAlwaysItem = sched.items[2];
+    const signReturn = evaluatePhotoPresentationAtTime(
+      sched,
+      sAlwaysItem.tShowEndSec + PHOTO_EXIT_DURATION_SEC * 0.5,
+      'fly_along'
+    );
+    assert.ok(signReturn);
+    assert.equal(signReturn.opacity, 1);
+    assert.ok(signReturn.enlargeProgress < 1 && signReturn.enlargeProgress > 0);
+
+    // 5. Fly Along: onPassed & whilePassing retain fade-out exit behavior
+    const pPassedItem = sched.items[1];
+    const passedExit = evaluatePhotoPresentationAtTime(
+      sched,
+      pPassedItem.tShowEndSec + PHOTO_EXIT_DURATION_SEC * 0.5,
+      'fly_along'
+    );
+    assert.ok(passedExit);
+    assert.ok(passedExit.opacity < 1);
+    assert.ok(passedExit.scaleFactor < 1);
+
+    const sPassingItem = sched.items[3];
+    const passingExit = evaluatePhotoPresentationAtTime(
+      sched,
+      sPassingItem.tShowEndSec + PHOTO_EXIT_DURATION_SEC * 0.5,
+      'fly_along'
+    );
+    assert.ok(passingExit);
+    assert.ok(passingExit.opacity < 1);
+
+    // 6. Whole Route: uses the exact same queue-based enlargement and geographic anchoring as Fly Along
+    const wholeAlwaysHold = evaluatePhotoPresentationAtTime(
+      sched,
+      pAlwaysItem.tStartSec + pAlwaysItem.enlargeDurationSec + 0.1,
+      'whole_tour'
+    );
+    assert.ok(wholeAlwaysHold);
+    assert.equal(wholeAlwaysHold.enlargeProgress, 1);
+    assert.equal(wholeAlwaysHold.opacity, 1);
+    assert.equal(wholeAlwaysHold.scaleFactor, 1);
+
+    const wholeAlwaysReturn = evaluatePhotoPresentationAtTime(
+      sched,
+      pAlwaysItem.tShowEndSec + PHOTO_EXIT_DURATION_SEC * 0.5,
+      'whole_tour'
+    );
+    assert.ok(wholeAlwaysReturn);
+    assert.equal(wholeAlwaysReturn.phase, 'exiting');
+    assert.equal(wholeAlwaysReturn.opacity, 1);
+    assert.ok(wholeAlwaysReturn.enlargeProgress < 1 && wholeAlwaysReturn.enlargeProgress > 0);
+
+    const wholeSignHold = evaluatePhotoPresentationAtTime(
+      sched,
+      sAlwaysItem.tStartSec + sAlwaysItem.enlargeDurationSec + 0.1,
+      'whole_tour'
+    );
+    assert.ok(wholeSignHold);
+    assert.equal(wholeSignHold.enlargeProgress, 1);
+    assert.equal(wholeSignHold.opacity, 1);
+
+    const wholeLayout = computePhotoLayout({
+      presentation: wholeAlwaysHold,
+      frame: { x: 0, y: 0, width: 1920, height: 1080 },
+      scale: 1,
+      hasCompass: false,
+      cameraPreset: 'whole_tour',
+      anchorPos: { x: 500, y: 700 },
+    });
+    assert.equal(Math.round(wholeLayout.width), 540);
+    assert.equal(Math.round(wholeLayout.height), 540);
+    assert.equal(wholeLayout.centerX, 500);
+
+    // Whole Route Sign uses targetSizeOverride so its bottom edge sits ~24px above its route anchor (not ~294px away)
+    const signCard = computeSignCardLayout(1.45, '5.0 km', 'Base Camp', true);
+    const wholeSignLayout = computePhotoLayout({
+      presentation: wholeSignHold,
+      frame: { x: 0, y: 0, width: 1920, height: 1080 },
+      scale: 1,
+      hasCompass: false,
+      cameraPreset: 'whole_tour',
+      anchorPos: { x: 500, y: 700 },
+      targetSizeOverride: {
+        width: signCard.width,
+        height: signCard.height,
+        startOffsetY: 52,
+      },
+    });
+    assert.equal(wholeSignLayout.centerX, 500);
+    assert.equal(wholeSignLayout.width, signCard.width);
+    assert.equal(wholeSignLayout.height, signCard.height);
+    assert.equal(wholeSignLayout.centerY, 700 - (signCard.height / 2 + 24));
   });
 });
