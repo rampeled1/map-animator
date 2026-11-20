@@ -462,6 +462,7 @@ export function validateAppConfig(raw: unknown): AppConfig | null {
   const routeWidth = typeof route.width === 'number' && Number.isFinite(route.width) && route.width >= 1 && route.width <= 32 ? route.width : null;
   const routeStyle = route.style === 'solid' || route.style === 'dashed' || route.style === 'dotted' ? route.style : null;
   if (!routeColor || routeWidth === null || !routeStyle) return null;
+  const routeGap = typeof route.gap === 'number' && Number.isFinite(route.gap) && route.gap >= 2 && route.gap <= 30 ? Math.round(route.gap) : 6;
 
   const scene = pObj.scene as Record<string, unknown> | undefined;
   if (!scene || typeof scene !== 'object') return null;
@@ -501,6 +502,7 @@ export function validateAppConfig(raw: unknown): AppConfig | null {
         color: routeColor,
         width: routeWidth,
         style: routeStyle,
+        gap: routeGap,
       },
       scene: {
         holdStartSec,

@@ -160,6 +160,7 @@ export interface ProjectDefaultsConfig {
     color: string;
     width: number;
     style: 'solid' | 'dashed' | 'dotted';
+    gap?: number;
   };
   scene: {
     holdStartSec: number;

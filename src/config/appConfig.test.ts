@@ -243,6 +243,7 @@ describe('Phase 3 App Configuration (app.json) & Runtime Store', () => {
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.route.color, '#ff4d2e');
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.route.width, 8);
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.route.style, 'solid');
+    assert.equal(DEFAULT_APP_CONFIG.projectDefaults.route.gap, 6);
 
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.overlays.showAltitude, false);
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.overlays.showElevationProfile, false);

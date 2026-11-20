@@ -55,8 +55,11 @@ function mapTransportTo3DModel(transport?: TransportType): ModelKind3D {
   return 'car';
 }
 
+export { computeRouteDashArray } from '../utils/routeProjection';
+
 import {
   computeOptionARouteProjection,
+  computeRouteDashArray,
   getCameraClipW,
   enforceSafeScreenTetherOnMap,
   type OptionARouteProjection,
@@ -2678,12 +2681,7 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
                 ? (route.width as number)
                 : 6;
             const strokeW = Math.max(2, baseWidth * scale);
-            const dashArray =
-              route.style === 'dashed'
-                ? `${strokeW * 1.8} ${strokeW * 1.9}`
-                : route.style === 'dotted'
-                ? `0.1 ${strokeW * 2}`
-                : undefined;
+            const dashArray = computeRouteDashArray(route.style, strokeW, route.gap, scale);
 
             // Perspective-safe near-plane frustum projection (Option A)
             // Reuse cached projection during continuous 60 Hz playback to prevent duplicate projection work

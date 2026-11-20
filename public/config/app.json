@@ -15,7 +15,8 @@
     "route": {
       "color": "#ff4d2e",
       "width": 8,
-      "style": "solid"
+      "style": "solid",
+      "gap": 6
     },
     "scene": {
       "holdStartSec": 1,

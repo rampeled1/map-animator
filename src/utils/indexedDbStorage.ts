@@ -53,6 +53,7 @@ export function createNewProject(
     color: defaults?.route?.color || '#ff4d2e',
     width: defaults?.route?.width ?? 8,
     style: defaults?.route?.style || 'solid',
+    gap: defaults?.route?.gap ?? 6,
     stops: [],
     segments: [],
     calculatedGeometry: [],

@@ -61,6 +61,7 @@ export interface CanonicalRoute {
   color: string;
   width: number;
   style: 'solid' | 'dashed' | 'dotted';
+  gap?: number;
   hideLine?: boolean;
   symbolScale?: number;
   startOffsetSec?: number;
@@ -226,6 +227,7 @@ export interface Route {
   color: string;
   width: number;
   style: 'solid' | 'dashed' | 'dotted';
+  gap?: number;
   transportType?: TransportType;
   hideLine?: boolean; // Oct 8: No line, just the symbol
   symbolScale?: number; // Oct 8: Symbols bigger or smaller (0.5 to 2.0)

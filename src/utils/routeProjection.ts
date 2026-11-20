@@ -389,3 +389,30 @@ export function enforceSafeScreenTetherOnMap(params: {
     corrected: true,
   };
 }
+
+/**
+ * Computes SVG strokeDasharray for route line styles ('dashed' | 'dotted'),
+ * compensating for strokeLinecap="round" so the visible empty gap matches gapPx * scale.
+ */
+export function computeRouteDashArray(
+  style: 'solid' | 'dashed' | 'dotted' | undefined,
+  strokeW: number,
+  gapPx: number | undefined,
+  scale: number
+): string | undefined {
+  if (style !== 'dashed' && style !== 'dotted') {
+    return undefined;
+  }
+  const effectiveGap =
+    typeof gapPx === 'number' && Number.isFinite(gapPx) && gapPx >= 2 && gapPx <= 30
+      ? gapPx
+      : 6;
+  const G = effectiveGap * scale;
+  const svgGap = G + strokeW;
+
+  if (style === 'dashed') {
+    return `${strokeW * 1.8} ${svgGap}`;
+  }
+  return `0.1 ${svgGap}`;
+}
+

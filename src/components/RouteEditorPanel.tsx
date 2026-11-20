@@ -1134,6 +1134,7 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
               color: activeRoute.color,
               width: activeRoute.width,
               style: activeRoute.style,
+              gap: canonicalRoute?.gap ?? activeRoute.gap,
               basePaceSecPerKm: canonicalRoute?.basePaceSecPerKm,
               startOffsetSec: canonicalRoute?.startOffsetSec,
               stops: canonicalStops,
