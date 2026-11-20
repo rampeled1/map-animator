@@ -32,19 +32,27 @@ export function getNextUntitledProjectName(existingProjects: ProjectSummary[]): 
   return `Untitled Project ${candidate}`;
 }
 
-export function createNewProject(existingProjects: ProjectSummary[] = []): MapProject {
+import { getAppConfig } from '../config/appConfig.ts';
+import type { AppConfig } from '../config/config.types.ts';
+
+export function createNewProject(
+  existingProjects: ProjectSummary[] = [],
+  appConfig: AppConfig = getAppConfig()
+): MapProject {
   const now = Date.now();
   const projectId = `proj-${now}-${crypto.randomUUID()}`;
   const routeId = `route-${now}-${crypto.randomUUID()}`;
   const sceneId = `scene-${now}-${crypto.randomUUID()}`;
 
+  const defaults = appConfig?.projectDefaults;
+
   const initialRoute: CanonicalRoute = {
     id: routeId,
     name: 'Main Journey',
     status: 'idle',
-    color: '#ff4d2e',
-    width: 8,
-    style: 'solid',
+    color: defaults?.route?.color || '#ff4d2e',
+    width: defaults?.route?.width ?? 8,
+    style: defaults?.route?.style || 'solid',
     stops: [],
     segments: [],
     calculatedGeometry: [],
@@ -58,10 +66,10 @@ export function createNewProject(existingProjects: ProjectSummary[] = []): MapPr
   const initialScene: Scene = {
     id: sceneId,
     name: 'Scene 1',
-    duration: 40,
-    holdStartSec: 1,
-    holdEndSec: 2,
-    mapThemeId: 'liberty',
+    duration: defaults?.durationSec ?? 40,
+    holdStartSec: defaults?.scene?.holdStartSec ?? 1,
+    holdEndSec: defaults?.scene?.holdEndSec ?? 2,
+    mapThemeId: defaults?.scene?.mapThemeId || 'liberty',
     signs: [],
     cameraBlocks: [
       {
@@ -70,20 +78,20 @@ export function createNewProject(existingProjects: ProjectSummary[] = []): MapPr
         kind: 'still',
         followOrient: 'north',
         center: [0, 0],
-        pitch: 10,
+        pitch: defaults?.camera?.pitch ?? 10,
         zoom: 8,
         bearing: 0,
         easing: 'smooth',
       },
     ],
     overlays: {
-      showDistance: true,
-      showAltitude: false,
-      showSpeed: false,
-      showElevationProfile: false,
-      showCompass: true,
-      unit: 'metric',
-      theme: 'dark',
+      showDistance: defaults?.overlays?.showDistance ?? true,
+      showAltitude: defaults?.overlays?.showAltitude ?? false,
+      showSpeed: defaults?.overlays?.showSpeed ?? false,
+      showElevationProfile: defaults?.overlays?.showElevationProfile ?? false,
+      showCompass: defaults?.overlays?.showCompass ?? true,
+      unit: defaults?.overlays?.unit || 'metric',
+      theme: defaults?.overlays?.theme || 'dark',
     },
   };
 
@@ -93,18 +101,18 @@ export function createNewProject(existingProjects: ProjectSummary[] = []): MapPr
     name: getNextUntitledProjectName(existingProjects),
     createdAt: now,
     updatedAt: now,
-    aspect: '16:9',
-    aspectRatio: '16:9',
-    duration: 40,
-    durationPreset: 40,
-    cameraPreset: 'whole_tour',
+    aspect: defaults?.aspectRatio || '16:9',
+    aspectRatio: defaults?.aspectRatio || '16:9',
+    duration: defaults?.durationSec ?? 40,
+    durationPreset: defaults?.durationPreset || 40,
+    cameraPreset: defaults?.camera?.preset || 'whole_tour',
     cameraSettings: {
-      preset: 'whole_tour',
-      smoothness: 0.5,
+      preset: defaults?.camera?.preset || 'whole_tour',
+      smoothness: defaults?.camera?.smoothness ?? 0.5,
     },
-    size: 1080,
-    fps: 30,
-    includeMapCredit: true,
+    size: defaults?.size ?? 1080,
+    fps: defaults?.fps ?? 30,
+    includeMapCredit: defaults?.includeMapCredit ?? true,
     routes: [initialRoute],
     scenes: [initialScene],
   };

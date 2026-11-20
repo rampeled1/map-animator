@@ -14,6 +14,7 @@ import {
 import { calculateTrackStats } from '../utils/gpxParser';
 import { notify, dismissNotification } from '../utils/notificationStore';
 import { validateRouteStops } from '../utils/routeValidation';
+import { useAppConfig, clampCustomDuration } from '../config/appConfig';
 import {
   FLY_ALONG_MIN_ZOOM,
   FLY_ALONG_MAX_ZOOM,
@@ -129,6 +130,12 @@ const STANDARD_TRANSPORTS = STANDARD_CANONICAL_TRANSPORTS.map((meta) => ({
   icon: ICONS[meta.id],
 }));
 
+const DURATION_PRESET_META: Record<number, { title: string; subtitle: string; testId?: string }> = {
+  20: { title: 'Short', subtitle: 'Fast overview', testId: 'duration-preset-short' },
+  40: { title: 'Normal (Recommended)', subtitle: 'Standard pace', testId: 'duration-preset-normal' },
+  60: { title: 'Long', subtitle: 'Cinematic detailed', testId: 'duration-preset-long' },
+};
+
 export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   routes,
   canonicalRoute,
@@ -178,16 +185,20 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   onClearFreeSegmentPoints,
 }) => {
   const activeRoute = routes.find((r) => r.id === activeRouteId) || routes[0];
+  const appConfig = useAppConfig();
+  const presets = appConfig?.editorOptions?.durationPresetsSec || [20, 40, 60];
+  const minDurationSec = appConfig?.limits?.duration?.minSec ?? 5;
+  const maxDurationSec = appConfig?.limits?.duration?.maxSec ?? 300;
   const [customDurationText, setCustomDurationText] = useState<string>(() =>
-    String(Math.max(5, Math.min(300, Math.round(duration))))
+    String(clampCustomDuration(duration, minDurationSec, maxDurationSec))
   );
   const isEditingCustomDurationRef = useRef(false);
 
   useEffect(() => {
     if (!isEditingCustomDurationRef.current) {
-      setCustomDurationText(String(Math.max(5, Math.min(300, Math.round(duration)))));
+      setCustomDurationText(String(clampCustomDuration(duration, minDurationSec, maxDurationSec)));
     }
-  }, [duration]);
+  }, [duration, minDurationSec, maxDurationSec]);
 
   // Initialize Journey Stops from canonicalRoute.stops if present
   const [stops, setStops] = useState<JourneyStop[]>(() => {
@@ -1608,59 +1619,34 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
           </span>
         </div>
         <div className="grid grid-cols-2 gap-2.5">
-          {/* Short: 20s */}
-          <button
-            type="button"
-            data-testid="duration-preset-short"
-            onClick={() => onSetDuration?.(20, 20)}
-            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
-              durationPreset !== 'custom' && (durationPreset === 20 || duration === 20)
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
-                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
-            }`}
-          >
-            <div className="text-left">
-              <strong className="text-xs block">Short</strong>
-              <span className="text-[10px] text-slate-400">Fast overview</span>
-            </div>
-            <span className="font-mono text-sm font-bold">20 s</span>
-          </button>
-
-          {/* Normal: 40s (Default & Recommended) */}
-          <button
-            type="button"
-            data-testid="duration-preset-normal"
-            onClick={() => onSetDuration?.(40, 40)}
-            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
-              durationPreset !== 'custom' && (durationPreset === 40 || duration === 40)
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
-                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
-            }`}
-          >
-            <div className="text-left">
-              <strong className="text-xs block">Normal (Recommended)</strong>
-              <span className="text-[10px] text-slate-400">Standard pace</span>
-            </div>
-            <span className="font-mono text-sm font-bold">40 s</span>
-          </button>
-
-          {/* Long: 60s */}
-          <button
-            type="button"
-            data-testid="duration-preset-long"
-            onClick={() => onSetDuration?.(60, 60)}
-            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
-              durationPreset !== 'custom' && (durationPreset === 60 || duration === 60)
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
-                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
-            }`}
-          >
-            <div className="text-left">
-              <strong className="text-xs block">Long</strong>
-              <span className="text-[10px] text-slate-400">Cinematic detailed</span>
-            </div>
-            <span className="font-mono text-sm font-bold">60 s</span>
-          </button>
+          {presets.map((presetSec) => {
+            const meta = DURATION_PRESET_META[presetSec] || {
+              title: `${presetSec}s Preset`,
+              subtitle: 'Configured pace',
+              testId: `duration-preset-${presetSec}`,
+            };
+            const isSelected =
+              durationPreset !== 'custom' && (durationPreset === presetSec || duration === presetSec);
+            return (
+              <button
+                key={presetSec}
+                type="button"
+                data-testid={meta.testId || `duration-preset-${presetSec}`}
+                onClick={() => onSetDuration?.(presetSec, presetSec)}
+                className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
+                  isSelected
+                    ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
+                    : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
+                }`}
+              >
+                <div className="text-left">
+                  <strong className="text-xs block">{meta.title}</strong>
+                  <span className="text-[10px] text-slate-400">{meta.subtitle}</span>
+                </div>
+                <span className="font-mono text-sm font-bold">{presetSec} s</span>
+              </button>
+            );
+          })}
 
           {/* Custom */}
           <button
@@ -1668,9 +1654,11 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
             data-testid="duration-preset-custom"
             onClick={() => {
               const parsed = parseInt(customDurationText, 10);
-              const targetDur = Number.isFinite(parsed)
-                ? Math.max(5, Math.min(300, parsed))
-                : Math.max(5, Math.min(300, Math.round(duration)));
+              const targetDur = clampCustomDuration(
+                Number.isFinite(parsed) ? parsed : duration,
+                minDurationSec,
+                maxDurationSec
+              );
               setCustomDurationText(String(targetDur));
               onSetDuration?.(targetDur, 'custom');
             }}
@@ -1698,8 +1686,8 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
                   type="number"
                   aria-label="Custom animation duration in seconds"
                   data-testid="custom-duration-input"
-                  min="5"
-                  max="300"
+                  min={minDurationSec}
+                  max={maxDurationSec}
                   value={customDurationText}
                   onFocus={() => {
                     isEditingCustomDurationRef.current = true;
@@ -1708,16 +1696,18 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
                     const raw = e.target.value;
                     setCustomDurationText(raw);
                     const parsed = parseInt(raw, 10);
-                    if (Number.isFinite(parsed) && parsed >= 5 && parsed <= 300) {
+                    if (Number.isFinite(parsed) && parsed >= minDurationSec && parsed <= maxDurationSec) {
                       onSetDuration?.(parsed, 'custom');
                     }
                   }}
                   onBlur={() => {
                     isEditingCustomDurationRef.current = false;
                     const parsed = parseInt(customDurationText, 10);
-                    const clamped = Number.isFinite(parsed)
-                      ? Math.max(5, Math.min(300, parsed))
-                      : Math.max(5, Math.min(300, Math.round(duration)));
+                    const clamped = clampCustomDuration(
+                      Number.isFinite(parsed) ? parsed : duration,
+                      minDurationSec,
+                      maxDurationSec
+                    );
                     setCustomDurationText(String(clamped));
                     if (clamped !== duration) {
                       onSetDuration?.(clamped, 'custom');
@@ -1726,9 +1716,11 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       const parsed = parseInt(customDurationText, 10);
-                      const clamped = Number.isFinite(parsed)
-                        ? Math.max(5, Math.min(300, parsed))
-                        : Math.max(5, Math.min(300, Math.round(duration)));
+                      const clamped = clampCustomDuration(
+                        Number.isFinite(parsed) ? parsed : duration,
+                        minDurationSec,
+                        maxDurationSec
+                      );
                       setCustomDurationText(String(clamped));
                       onSetDuration?.(clamped, 'custom');
                     }
@@ -1742,10 +1734,10 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
               type="range"
               aria-label="Custom animation duration slider"
               data-testid="custom-duration-slider"
-              min="5"
-              max="300"
+              min={minDurationSec}
+              max={maxDurationSec}
               step="1"
-              value={Math.max(5, Math.min(300, Math.round(duration)))}
+              value={clampCustomDuration(duration, minDurationSec, maxDurationSec)}
               onPointerDown={() => onStartInteraction?.()}
               onPointerUp={() => onEndInteraction?.()}
               onLostPointerCapture={() => onEndInteraction?.()}

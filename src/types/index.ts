@@ -325,7 +325,7 @@ export interface Scene {
 export type CameraMode = 'follow' | 'still' | 'tripod' | 'orbit';
 export type CameraModePreset = 'fly_along' | 'follow_north_up' | 'whole_tour';
 export type AspectRatioOption = '16:9' | '9:16' | '1:1';
-export type DurationPreset = 20 | 40 | 60 | 'custom';
+export type DurationPreset = number | 'custom';
 
 // Thin overlay — extend MapProject instead of replacing it
 export interface CameraSettings {

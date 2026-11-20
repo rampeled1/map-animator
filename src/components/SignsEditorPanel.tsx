@@ -3,7 +3,7 @@ import { MapSign } from '../types';
 import { extractExifGps } from '../utils/exifReader';
 import { CatmullRom3DPath } from '../utils/catmullRom3DPath';
 import {
-  MAX_PHOTOS_PER_SCENE,
+  getMaxPhotosPerScene,
   getPhotoCount,
   getPhotoLimitStatus,
   formatPhotoDistanceKm,
@@ -69,8 +69,9 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
+  const maxPhotosPerScene = getMaxPhotosPerScene();
   const photoCount = getPhotoCount(signs);
-  const atPhotoLimit = photoCount >= MAX_PHOTOS_PER_SCENE;
+  const atPhotoLimit = photoCount >= maxPhotosPerScene;
 
   // Determine fallback coordinate along the active route if available
   const getFallbackLocation = (): [number, number] => {
@@ -155,10 +156,10 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
 
   const processFilesWithLimit = async (files: File[]) => {
     if (files.length === 0) return;
-    const status = getPhotoLimitStatus(signs, files.length);
+    const status = getPhotoLimitStatus(signs, files.length, maxPhotosPerScene);
     if (status.atLimit || status.allowedToAdd <= 0) {
       notify.warning(
-        `Maximum of ${MAX_PHOTOS_PER_SCENE} photos per scene reached. Delete a photo to add another.`
+        `Maximum of ${maxPhotosPerScene} photos per scene reached. Delete a photo to add another.`
       );
       return;
     }
@@ -166,7 +167,7 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
     const accepted = files.slice(0, status.allowedToAdd);
     if (accepted.length < files.length) {
       notify.warning(
-        `Only ${accepted.length} photo${accepted.length === 1 ? '' : 's'} added (${MAX_PHOTOS_PER_SCENE} photos per scene limit).`
+        `Only ${accepted.length} photo${accepted.length === 1 ? '' : 's'} added (${maxPhotosPerScene} photos per scene limit).`
       );
     }
 
@@ -292,7 +293,7 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
               atPhotoLimit ? 'text-amber-400' : 'text-slate-400'
             }`}
           >
-            {photoCount} / {MAX_PHOTOS_PER_SCENE}
+            {photoCount} / {maxPhotosPerScene}
           </span>
         </div>
         <label
@@ -314,7 +315,7 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
           </span>
           <span className="text-[10px] text-[var(--muted)] mt-0.5">
             {atPhotoLimit
-              ? `Maximum ${MAX_PHOTOS_PER_SCENE} photos per scene. Delete a photo to add another.`
+              ? `Maximum ${maxPhotosPerScene} photos per scene. Delete a photo to add another.`
               : 'Reads EXIF GPS tags to auto-place photos where taken'}
           </span>
           <input
@@ -392,7 +393,7 @@ export const SignsEditorPanel: React.FC<SignsEditorPanelProps> = React.memo(({
             }`}
             title={
               atPhotoLimit
-                ? `Maximum ${MAX_PHOTOS_PER_SCENE} photos per scene reached`
+                ? `Maximum ${maxPhotosPerScene} photos per scene reached`
                 : 'Photo callout'
             }
           >

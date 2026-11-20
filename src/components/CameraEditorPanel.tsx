@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { formatDurationDisplay } from '../utils/routeTiming';
+import { useAppConfig, clampCustomDuration } from '../config/appConfig';
 import {
   FLY_ALONG_MIN_ZOOM,
   FLY_ALONG_MAX_ZOOM,
@@ -53,6 +54,50 @@ interface CameraEditorPanelProps {
   onNext?: () => void;
 }
 
+const DURATION_PRESET_META: Record<number, { title: string; subtitle: string; testId?: string }> = {
+  20: { title: 'Short', subtitle: 'Fast overview', testId: 'duration-preset-short' },
+  40: { title: 'Normal (Recommended)', subtitle: 'Standard pace', testId: 'duration-preset-normal' },
+  60: { title: 'Long', subtitle: 'Cinematic detailed', testId: 'duration-preset-long' },
+};
+
+const ASPECT_RATIO_META: Record<string, {
+  label: string;
+  sub: string;
+  boxClass: string;
+  testId?: string;
+}> = {
+  '16:9': {
+    label: 'Landscape',
+    sub: '1920 × 1080',
+    boxClass: 'w-10 h-6 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+    testId: 'format-option-16-9',
+  },
+  '9:16': {
+    label: 'Vertical',
+    sub: 'Reels / Shorts',
+    boxClass: 'w-6 h-8 border-2 border-current rounded-sm mb-1.5 flex items-center justify-center text-slate-400',
+    testId: 'format-option-9-16',
+  },
+  '1:1': {
+    label: 'Square',
+    sub: '1080 × 1080',
+    boxClass: 'w-7 h-7 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+    testId: 'format-option-1-1',
+  },
+  '4:5': {
+    label: 'Portrait (Legacy)',
+    sub: '4:5 Format',
+    boxClass: 'w-6 h-7.5 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+    testId: 'format-option-4-5',
+  },
+  '21:9': {
+    label: 'Cinema (Legacy)',
+    sub: '21:9 Ultra-wide',
+    boxClass: 'w-11 h-5 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+    testId: 'format-option-21-9',
+  },
+};
+
 export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
   cameraPreset = 'whole_tour',
   onSetCameraPreset,
@@ -84,11 +129,22 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
   onNext,
 }) => {
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [customDurationInput, setCustomDurationInput] = useState<number>(duration);
+  const appConfig = useAppConfig();
+  const presets = appConfig?.editorOptions?.durationPresetsSec || [20, 40, 60];
+  const minDurationSec = appConfig?.limits?.duration?.minSec ?? 5;
+  const maxDurationSec = appConfig?.limits?.duration?.maxSec ?? 300;
+  const availableAspects = Array.from(new Set([
+    ...(appConfig?.editorOptions?.aspectRatios || ['16:9', '9:16', '1:1']),
+    ...(aspectRatio ? [aspectRatio] : []),
+  ]));
+
+  const [customDurationInput, setCustomDurationInput] = useState<number>(() =>
+    clampCustomDuration(duration, minDurationSec, maxDurationSec)
+  );
 
   useEffect(() => {
-    setCustomDurationInput(Math.max(5, Math.min(300, Math.round(duration))));
-  }, [duration]);
+    setCustomDurationInput(clampCustomDuration(duration, minDurationSec, maxDurationSec));
+  }, [duration, minDurationSec, maxDurationSec]);
 
   return (
     <aside className="panel w-85 h-full overflow-y-auto p-5 flex flex-col space-y-5 text-xs bg-[#0f172a] border-r border-slate-800 text-slate-100 font-sans">
@@ -318,74 +374,39 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
           FORMAT ?
         </span>
         <div className="grid grid-cols-3 gap-2.5">
-          {/* 16:9 Landscape */}
-          <button
-            type="button"
-            onClick={() => onSetAspectRatio('16:9')}
-            className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
-              aspectRatio === '16:9'
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
-                : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
-            }`}
-          >
-            <div className="w-10 h-6 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400">
-              <span className="text-[8px] font-mono">16:9</span>
-            </div>
-            <strong
-              className={`text-xs font-bold leading-tight ${
-                aspectRatio === '16:9' ? 'text-teal-400' : 'text-slate-200'
-              }`}
-            >
-              Landscape
-            </strong>
-            <span className="text-[10px] font-mono text-slate-400 mt-0.5">1920 × 1080</span>
-          </button>
-
-          {/* 9:16 Vertical */}
-          <button
-            type="button"
-            onClick={() => onSetAspectRatio('9:16')}
-            className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
-              aspectRatio === '9:16'
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
-                : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
-            }`}
-          >
-            <div className="w-6 h-8 border-2 border-current rounded-sm mb-1.5 flex items-center justify-center text-slate-400">
-              <span className="text-[8px] font-mono">9:16</span>
-            </div>
-            <strong
-              className={`text-xs font-bold leading-tight ${
-                aspectRatio === '9:16' ? 'text-teal-400' : 'text-slate-200'
-              }`}
-            >
-              Vertical
-            </strong>
-            <span className="text-[10px] font-mono text-slate-400 mt-0.5">Reels / Shorts</span>
-          </button>
-
-          {/* 1:1 Square */}
-          <button
-            type="button"
-            onClick={() => onSetAspectRatio('1:1')}
-            className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
-              aspectRatio === '1:1'
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
-                : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
-            }`}
-          >
-            <div className="w-7 h-7 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400">
-              <span className="text-[8px] font-mono">1:1</span>
-            </div>
-            <strong
-              className={`text-xs font-bold leading-tight ${
-                aspectRatio === '1:1' ? 'text-teal-400' : 'text-slate-200'
-              }`}
-            >
-              Square
-            </strong>
-            <span className="text-[10px] font-mono text-slate-400 mt-0.5">1080 × 1080</span>
-          </button>
+          {availableAspects.map((ratio) => {
+            const meta = ASPECT_RATIO_META[ratio] || {
+              label: ratio,
+              sub: `${ratio} Format`,
+              boxClass: 'w-8 h-6 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+            };
+            const isSelected = aspectRatio === ratio;
+            return (
+              <button
+                key={ratio}
+                type="button"
+                data-testid={meta.testId || `format-option-${ratio.replace(':', '-')}`}
+                onClick={() => onSetAspectRatio(ratio as any)}
+                className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
+                  isSelected
+                    ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
+                    : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
+                }`}
+              >
+                <div className={meta.boxClass}>
+                  <span className="text-[8px] font-mono">{ratio}</span>
+                </div>
+                <strong
+                  className={`text-xs font-bold leading-tight ${
+                    isSelected ? 'text-teal-400' : 'text-slate-200'
+                  }`}
+                >
+                  {meta.label}
+                </strong>
+                <span className="text-[10px] font-mono text-slate-400 mt-0.5">{meta.sub}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -395,60 +416,39 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
           LENGTH ?
         </span>
         <div className="grid grid-cols-2 gap-2.5">
-          {/* Short: 20s */}
-          <button
-            type="button"
-            onClick={() => onSetDuration(20, 20)}
-            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
-              durationPreset === 20 || duration === 20
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
-                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
-            }`}
-          >
-            <div className="text-left">
-              <strong className="text-xs block">Short</strong>
-              <span className="text-[10px] text-slate-400">Fast overview</span>
-            </div>
-            <span className="font-mono text-sm font-bold">20 s</span>
-          </button>
-
-          {/* Normal: 40s (Default) */}
-          <button
-            type="button"
-            onClick={() => onSetDuration(40, 40)}
-            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
-              durationPreset === 40 || duration === 40
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
-                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
-            }`}
-          >
-            <div className="text-left">
-              <strong className="text-xs block">Normal (Recommended)</strong>
-              <span className="text-[10px] text-slate-400">Standard pace</span>
-            </div>
-            <span className="font-mono text-sm font-bold">40 s</span>
-          </button>
-
-          {/* Long: 60s */}
-          <button
-            type="button"
-            onClick={() => onSetDuration(60, 60)}
-            className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
-              durationPreset === 60 || duration === 60
-                ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
-                : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
-            }`}
-          >
-            <div className="text-left">
-              <strong className="text-xs block">Long</strong>
-              <span className="text-[10px] text-slate-400">Cinematic detailed</span>
-            </div>
-            <span className="font-mono text-sm font-bold">60 s</span>
-          </button>
+          {presets.map((presetSec) => {
+            const meta = DURATION_PRESET_META[presetSec] || {
+              title: `${presetSec}s Preset`,
+              subtitle: 'Configured pace',
+              testId: `duration-preset-${presetSec}`,
+            };
+            const isSelected =
+              durationPreset !== 'custom' && (durationPreset === presetSec || duration === presetSec);
+            return (
+              <button
+                key={presetSec}
+                type="button"
+                data-testid={meta.testId || `duration-preset-${presetSec}`}
+                onClick={() => onSetDuration(presetSec, presetSec)}
+                className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
+                  isSelected
+                    ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500 text-teal-400'
+                    : 'bg-[#1e293b] border-slate-700 text-slate-200 hover:border-teal-400'
+                }`}
+              >
+                <div className="text-left">
+                  <strong className="text-xs block">{meta.title}</strong>
+                  <span className="text-[10px] text-slate-400">{meta.subtitle}</span>
+                </div>
+                <span className="font-mono text-sm font-bold">{presetSec} s</span>
+              </button>
+            );
+          })}
 
           {/* Custom */}
           <button
             type="button"
+            data-testid="duration-preset-custom"
             onClick={() => onSetDuration(customDurationInput, 'custom')}
             className={`p-3 rounded-xl border flex items-center justify-between transition-all duration-200 cursor-pointer ${
               durationPreset === 'custom'
@@ -472,11 +472,16 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
               <div className="flex items-center space-x-1 font-mono">
                 <input
                   type="number"
-                  min="5"
-                  max="300"
+                  min={minDurationSec}
+                  max={maxDurationSec}
                   value={customDurationInput}
                   onChange={(e) => {
-                    const val = Math.max(5, Math.min(300, parseInt(e.target.value, 10) || 5));
+                    const parsed = parseInt(e.target.value, 10);
+                    const val = clampCustomDuration(
+                      Number.isFinite(parsed) ? parsed : minDurationSec,
+                      minDurationSec,
+                      maxDurationSec
+                    );
                     setCustomDurationInput(val);
                     onSetDuration(val, 'custom');
                   }}
@@ -487,21 +492,24 @@ export const CameraEditorPanel: React.FC<CameraEditorPanelProps> = React.memo(({
             </div>
             <input
               type="range"
-              min="5"
-              max="300"
-              step="5"
+              min={minDurationSec}
+              max={maxDurationSec}
+              step="1"
               value={customDurationInput}
               onChange={(e) => {
                 const val = parseInt(e.target.value, 10);
-                setCustomDurationInput(val);
-                onSetDuration(val, 'custom');
+                if (Number.isFinite(val)) {
+                  const clamped = clampCustomDuration(val, minDurationSec, maxDurationSec);
+                  setCustomDurationInput(clamped);
+                  onSetDuration(clamped, 'custom');
+                }
               }}
               className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
             />
             <div className="flex justify-between text-[10px] text-slate-500">
-              <span>5s</span>
-              <span>150s</span>
-              <span>300s (5 min)</span>
+              <span>{minDurationSec}s</span>
+              <span>{Math.round((minDurationSec + maxDurationSec) / 2)}s</span>
+              <span>{maxDurationSec}s ({Math.round(maxDurationSec / 60)} min)</span>
             </div>
           </div>
         )}

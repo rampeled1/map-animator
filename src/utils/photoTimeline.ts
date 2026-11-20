@@ -1,8 +1,17 @@
 import type { CameraModePreset, MapSign, OverlayConfig, RoutePoint } from '../types/index.ts';
+import { getAppConfig } from '../config/appConfig.ts';
 import {
   haversineDistanceKm,
   type PrecomputedProjectTimeline,
 } from './routeTiming.ts';
+
+export function getMaxPhotosPerScene(): number {
+  try {
+    return getAppConfig()?.limits?.maxPhotosPerScene ?? 10;
+  } catch {
+    return 10;
+  }
+}
 
 export const MAX_PHOTOS_PER_SCENE = 10;
 export const PHOTO_EXIT_DURATION_SEC = 0.5;
@@ -89,7 +98,8 @@ export function getPhotoCount(signs: MapSign[]): number {
  */
 export function getPhotoLimitStatus(
   signs: MapSign[],
-  countToAdd = 1
+  countToAdd = 1,
+  configuredMax = getMaxPhotosPerScene()
 ): {
   currentCount: number;
   maxCount: number;
@@ -98,14 +108,15 @@ export function getPhotoLimitStatus(
   atLimit: boolean;
 } {
   const currentCount = getPhotoCount(signs);
-  const remaining = Math.max(0, MAX_PHOTOS_PER_SCENE - currentCount);
+  const maxCount = Math.max(1, configuredMax);
+  const remaining = Math.max(0, maxCount - currentCount);
   const safeAdd = Math.max(0, Math.floor(countToAdd));
   return {
     currentCount,
-    maxCount: MAX_PHOTOS_PER_SCENE,
+    maxCount,
     remaining,
     allowedToAdd: Math.min(remaining, safeAdd),
-    atLimit: currentCount >= MAX_PHOTOS_PER_SCENE,
+    atLimit: currentCount >= maxCount,
   };
 }
 

@@ -1,4 +1,5 @@
 import type {
+  AppConfig,
   AspectShowcaseItem,
   FeatureCard,
   FeatureIconName,
@@ -343,5 +344,176 @@ export function validateWebsiteConfig(raw: unknown): WebsiteConfig | null {
     responsive: { sectionTitle: respTitle, subtitle: respSub, devices },
     finalCta: { headline: ctaHeadline, subtitle: ctaSub, buttonText: ctaBtn },
     footer: { copyright, attribution },
+  };
+}
+
+export function validateAppConfig(raw: unknown): AppConfig | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (obj.schemaVersion !== 1) return null;
+
+  const pd = obj.projectDefaults;
+  const eo = obj.editorOptions;
+  const lim = obj.limits;
+
+  if (!pd || typeof pd !== 'object' || !eo || typeof eo !== 'object' || !lim || typeof lim !== 'object') {
+    return null;
+  }
+
+  const pObj = pd as Record<string, unknown>;
+  const eObj = eo as Record<string, unknown>;
+  const lObj = lim as Record<string, unknown>;
+
+  // 1. Limits validation first (so we know minSec and maxSec for duration bounds)
+  const durLim = lObj.duration as Record<string, unknown> | undefined;
+  if (!durLim || typeof durLim !== 'object') return null;
+  const minSec = typeof durLim.minSec === 'number' && Number.isFinite(durLim.minSec) && durLim.minSec >= 1 ? durLim.minSec : null;
+  const maxSec = typeof durLim.maxSec === 'number' && Number.isFinite(durLim.maxSec) && minSec !== null && durLim.maxSec >= minSec ? durLim.maxSec : null;
+  const maxPhotos = typeof lObj.maxPhotosPerScene === 'number' && Number.isFinite(lObj.maxPhotosPerScene) && lObj.maxPhotosPerScene >= 1 ? lObj.maxPhotosPerScene : null;
+
+  if (minSec === null || maxSec === null || maxPhotos === null) return null;
+
+  // 2. Editor options validation
+  if (!Array.isArray(eObj.aspectRatios) || !Array.isArray(eObj.resolutions) || !Array.isArray(eObj.frameRates) || !Array.isArray(eObj.durationPresetsSec)) {
+    return null;
+  }
+
+  if (eObj.aspectRatios.length === 0 || eObj.aspectRatios.some((a) => a !== '16:9' && a !== '9:16' && a !== '1:1')) {
+    return null;
+  }
+  const validAspects = eObj.aspectRatios as ('16:9' | '9:16' | '1:1')[];
+
+  if (eObj.resolutions.length === 0 || eObj.resolutions.some((r) => r !== 480 && r !== 720 && r !== 1080 && r !== 1440 && r !== 2160)) {
+    return null;
+  }
+  const validRes = eObj.resolutions as (480 | 720 | 1080 | 1440 | 2160)[];
+
+  if (eObj.frameRates.length === 0 || eObj.frameRates.some((f) => f !== 24 && f !== 25 && f !== 30 && f !== 50 && f !== 60)) {
+    return null;
+  }
+  const validFps = eObj.frameRates as (24 | 25 | 30 | 50 | 60)[];
+
+  if (eObj.durationPresetsSec.length === 0) {
+    return null;
+  }
+  for (const p of eObj.durationPresetsSec) {
+    if (typeof p !== 'number' || !Number.isFinite(p) || p < minSec || p > maxSec) {
+      return null;
+    }
+  }
+  const presetSet = new Set(eObj.durationPresetsSec);
+  if (presetSet.size !== eObj.durationPresetsSec.length) {
+    return null; // Reject duplicate presets
+  }
+  const validPresets = eObj.durationPresetsSec as number[];
+
+  // 3. Project defaults validation
+  const durationSec =
+    typeof pObj.durationSec === 'number' &&
+    Number.isFinite(pObj.durationSec) &&
+    pObj.durationSec >= minSec &&
+    pObj.durationSec <= maxSec
+      ? pObj.durationSec
+      : null;
+
+  let durationPreset: number | 'custom' | null = null;
+  if (pObj.durationPreset === 'custom') {
+    durationPreset = 'custom';
+  } else if (
+    typeof pObj.durationPreset === 'number' &&
+    Number.isFinite(pObj.durationPreset) &&
+    presetSet.has(pObj.durationPreset)
+  ) {
+    durationPreset = pObj.durationPreset;
+  }
+
+  const aspectRatio = pObj.aspectRatio === '16:9' || pObj.aspectRatio === '9:16' || pObj.aspectRatio === '1:1' ? pObj.aspectRatio : null;
+  const size = pObj.size === 480 || pObj.size === 720 || pObj.size === 1080 || pObj.size === 1440 || pObj.size === 2160 ? pObj.size : null;
+  const fps = pObj.fps === 24 || pObj.fps === 25 || pObj.fps === 30 || pObj.fps === 50 || pObj.fps === 60 ? pObj.fps : null;
+  const includeMapCredit = typeof pObj.includeMapCredit === 'boolean' ? pObj.includeMapCredit : true;
+
+  if (durationSec === null || durationPreset === null || aspectRatio === null || size === null || fps === null) {
+    return null;
+  }
+
+  const cam = pObj.camera as Record<string, unknown> | undefined;
+  if (!cam || typeof cam !== 'object') return null;
+  const camPreset = cam.preset === 'whole_tour' || cam.preset === 'fly_along' ? cam.preset : null;
+  const smoothness = typeof cam.smoothness === 'number' && Number.isFinite(cam.smoothness) && cam.smoothness >= 0 && cam.smoothness <= 1 ? cam.smoothness : null;
+  const pitch = typeof cam.pitch === 'number' && Number.isFinite(cam.pitch) && cam.pitch >= 0 && cam.pitch <= 85 ? cam.pitch : null;
+  if (camPreset === null || smoothness === null || pitch === null) return null;
+
+  const route = pObj.route as Record<string, unknown> | undefined;
+  if (!route || typeof route !== 'object') return null;
+  const routeColor = typeof route.color === 'string' && route.color.trim().length > 0 ? route.color.trim() : null;
+  const routeWidth = typeof route.width === 'number' && Number.isFinite(route.width) && route.width >= 1 && route.width <= 32 ? route.width : null;
+  const routeStyle = route.style === 'solid' || route.style === 'dashed' || route.style === 'dotted' ? route.style : null;
+  if (!routeColor || routeWidth === null || !routeStyle) return null;
+
+  const scene = pObj.scene as Record<string, unknown> | undefined;
+  if (!scene || typeof scene !== 'object') return null;
+  const holdStartSec = typeof scene.holdStartSec === 'number' && Number.isFinite(scene.holdStartSec) && scene.holdStartSec >= 0 ? scene.holdStartSec : null;
+  const holdEndSec = typeof scene.holdEndSec === 'number' && Number.isFinite(scene.holdEndSec) && scene.holdEndSec >= 0 ? scene.holdEndSec : null;
+  const mapThemeId = typeof scene.mapThemeId === 'string' && scene.mapThemeId.trim().length > 0 ? scene.mapThemeId.trim() : null;
+  if (holdStartSec === null || holdEndSec === null || !mapThemeId) return null;
+
+  const overlays = pObj.overlays as Record<string, unknown> | undefined;
+  if (!overlays || typeof overlays !== 'object') return null;
+  const showDist = typeof overlays.showDistance === 'boolean' ? overlays.showDistance : true;
+  const showAlt = typeof overlays.showAltitude === 'boolean' ? overlays.showAltitude : false;
+  const showSpd = typeof overlays.showSpeed === 'boolean' ? overlays.showSpeed : false;
+  const showElev = typeof overlays.showElevationProfile === 'boolean' ? overlays.showElevationProfile : false;
+  const showComp = typeof overlays.showCompass === 'boolean' ? overlays.showCompass : true;
+  const unit = overlays.unit === 'metric' || overlays.unit === 'imperial' ? overlays.unit : 'metric';
+  const overlayTheme = overlays.theme === 'dark' || overlays.theme === 'light' ? overlays.theme : 'dark';
+
+  return {
+    schemaVersion: 1,
+    projectDefaults: {
+      durationSec,
+      durationPreset,
+      aspectRatio,
+      size,
+      fps,
+      includeMapCredit,
+      camera: {
+        preset: camPreset,
+        smoothness,
+        pitch,
+      },
+      route: {
+        color: routeColor,
+        width: routeWidth,
+        style: routeStyle,
+      },
+      scene: {
+        holdStartSec,
+        holdEndSec,
+        mapThemeId,
+      },
+      overlays: {
+        showDistance: showDist,
+        showAltitude: showAlt,
+        showSpeed: showSpd,
+        showElevationProfile: showElev,
+        showCompass: showComp,
+        unit,
+        theme: overlayTheme,
+      },
+    },
+    editorOptions: {
+      aspectRatios: validAspects,
+      resolutions: validRes,
+      frameRates: validFps,
+      durationPresetsSec: validPresets,
+    },
+    limits: {
+      duration: {
+        minSec,
+        maxSec,
+      },
+      maxPhotosPerScene: maxPhotos,
+    },
   };
 }

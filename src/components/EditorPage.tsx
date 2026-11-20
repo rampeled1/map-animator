@@ -74,6 +74,7 @@ import {
   drawMapCreditOnCanvas,
 } from '../utils/overlayVisuals';
 import { loadTitleFontsConfig } from '../utils/titleFonts';
+import { useAppConfig } from '../config/appConfig';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
 import {
@@ -150,12 +151,51 @@ const ThemeSwatch: React.FC<{ info: MapTheme }> = ({ info }) => {
   );
 };
 
+const ASPECT_RATIO_META: Record<string, {
+  label: string;
+  sub: string;
+  boxClass: string;
+  testId?: string;
+}> = {
+  '16:9': {
+    label: 'Landscape',
+    sub: '1920 × 1080',
+    boxClass: 'w-10 h-6 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+    testId: 'format-option-16-9',
+  },
+  '9:16': {
+    label: 'Vertical',
+    sub: 'Reels / Shorts',
+    boxClass: 'w-6 h-8 border-2 border-current rounded-sm mb-1.5 flex items-center justify-center text-slate-400',
+    testId: 'format-option-9-16',
+  },
+  '1:1': {
+    label: 'Square',
+    sub: '1080 × 1080',
+    boxClass: 'w-7 h-7 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+    testId: 'format-option-1-1',
+  },
+  '4:5': {
+    label: 'Portrait (Legacy)',
+    sub: '4:5 Format',
+    boxClass: 'w-6 h-7.5 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+    testId: 'format-option-4-5',
+  },
+  '21:9': {
+    label: 'Cinema (Legacy)',
+    sub: '21:9 Ultra-wide',
+    boxClass: 'w-11 h-5 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+    testId: 'format-option-21-9',
+  },
+};
+
 export const EditorPage: React.FC<EditorPageProps> = ({
   project,
   onUpdateProject,
   onBackToHome,
   onImportGPX,
 }) => {
+  const appConfig = useAppConfig();
   const [currentStep, setCurrentStep] = useState<StepId>('route');
   const [selectedPhotoSignId, setSelectedPhotoSignId] = useState<string | null>(null);
   const [activeFreeDrawSegment, setActiveFreeDrawSegment] = useState<{
@@ -2854,77 +2894,42 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                     FORMAT ?
                   </span>
                   <div className="grid grid-cols-3 gap-2.5">
-                    {/* 16:9 Landscape */}
-                    <button
-                      type="button"
-                      data-testid="format-option-16-9"
-                      onClick={() => handleSetAspectRatio('16:9')}
-                      className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
-                        aspectRatio === '16:9'
-                          ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
-                          : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
-                      }`}
-                    >
-                      <div className="w-10 h-6 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400">
-                        <span className="text-[8px] font-mono">16:9</span>
-                      </div>
-                      <strong
-                        className={`text-xs font-bold leading-tight ${
-                          aspectRatio === '16:9' ? 'text-teal-400' : 'text-slate-200'
-                        }`}
-                      >
-                        Landscape
-                      </strong>
-                      <span className="text-[10px] font-mono text-slate-400 mt-0.5">1920 × 1080</span>
-                    </button>
-
-                    {/* 9:16 Vertical */}
-                    <button
-                      type="button"
-                      data-testid="format-option-9-16"
-                      onClick={() => handleSetAspectRatio('9:16')}
-                      className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
-                        aspectRatio === '9:16'
-                          ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
-                          : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
-                      }`}
-                    >
-                      <div className="w-6 h-8 border-2 border-current rounded-sm mb-1.5 flex items-center justify-center text-slate-400">
-                        <span className="text-[8px] font-mono">9:16</span>
-                      </div>
-                      <strong
-                        className={`text-xs font-bold leading-tight ${
-                          aspectRatio === '9:16' ? 'text-teal-400' : 'text-slate-200'
-                        }`}
-                      >
-                        Vertical
-                      </strong>
-                      <span className="text-[10px] font-mono text-slate-400 mt-0.5">Reels / Shorts</span>
-                    </button>
-
-                    {/* 1:1 Square */}
-                    <button
-                      type="button"
-                      data-testid="format-option-1-1"
-                      onClick={() => handleSetAspectRatio('1:1')}
-                      className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
-                        aspectRatio === '1:1'
-                          ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
-                          : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
-                      }`}
-                    >
-                      <div className="w-7 h-7 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400">
-                        <span className="text-[8px] font-mono">1:1</span>
-                      </div>
-                      <strong
-                        className={`text-xs font-bold leading-tight ${
-                          aspectRatio === '1:1' ? 'text-teal-400' : 'text-slate-200'
-                        }`}
-                      >
-                        Square
-                      </strong>
-                      <span className="text-[10px] font-mono text-slate-400 mt-0.5">1080 × 1080</span>
-                    </button>
+                    {Array.from(new Set([
+                      ...(appConfig?.editorOptions?.aspectRatios || ['16:9', '9:16', '1:1']),
+                      ...(aspectRatio ? [aspectRatio] : []),
+                    ])).map((ratio) => {
+                      const meta = ASPECT_RATIO_META[ratio] || {
+                        label: ratio,
+                        sub: `${ratio} Format`,
+                        boxClass: 'w-8 h-6 border-2 border-current rounded-sm mb-2 flex items-center justify-center text-slate-400',
+                      };
+                      const isSelected = aspectRatio === ratio;
+                      return (
+                        <button
+                          key={ratio}
+                          type="button"
+                          data-testid={meta.testId || `format-option-${ratio.replace(':', '-')}`}
+                          onClick={() => handleSetAspectRatio(ratio as any)}
+                          className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all duration-200 cursor-pointer ${
+                            isSelected
+                              ? 'bg-teal-500/10 border-teal-500 ring-2 ring-teal-500'
+                              : 'bg-[#1e293b] border-slate-700 hover:border-teal-400'
+                          }`}
+                        >
+                          <div className={meta.boxClass}>
+                            <span className="text-[8px] font-mono">{ratio}</span>
+                          </div>
+                          <strong
+                            className={`text-xs font-bold leading-tight ${
+                              isSelected ? 'text-teal-400' : 'text-slate-200'
+                            }`}
+                          >
+                            {meta.label}
+                          </strong>
+                          <span className="text-[10px] font-mono text-slate-400 mt-0.5">{meta.sub}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -2950,11 +2955,23 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                         }
                         className="w-full px-2.5 py-2 rounded-lg bg-[#0f172a] border border-slate-700 text-xs text-slate-100 focus:border-teal-400 focus:outline-none"
                       >
-                        <option value={480}>480p</option>
-                        <option value={720}>720p HD</option>
-                        <option value={1080}>1080p Full HD</option>
-                        <option value={1440}>2K QHD (1440p)</option>
-                        <option value={2160}>4K UHD (2160p)</option>
+                        {Array.from(new Set([
+                          ...(appConfig.editorOptions?.resolutions || [480, 720, 1080, 1440, 2160]),
+                          ...(project.size ? [project.size] : []),
+                        ])).sort((a, b) => a - b).map((res) => {
+                          const labels: Record<number, string> = {
+                            480: '480p',
+                            720: '720p HD',
+                            1080: '1080p Full HD',
+                            1440: '2K QHD (1440p)',
+                            2160: '4K UHD (2160p)',
+                          };
+                          return (
+                            <option key={res} value={res}>
+                              {labels[res] || `${res}p`}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
 
@@ -2974,11 +2991,14 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                         }
                         className="w-full px-2.5 py-2 rounded-lg bg-[#0f172a] border border-slate-700 text-xs text-slate-100 focus:border-teal-400 focus:outline-none"
                       >
-                        <option value={24}>24 fps</option>
-                        <option value={25}>25 fps</option>
-                        <option value={30}>30 fps</option>
-                        <option value={50}>50 fps</option>
-                        <option value={60}>60 fps</option>
+                        {Array.from(new Set([
+                          ...(appConfig.editorOptions?.frameRates || [24, 25, 30, 50, 60]),
+                          ...(project.fps ? [project.fps] : []),
+                        ])).sort((a, b) => a - b).map((fps) => (
+                          <option key={fps} value={fps}>
+                            {fps} fps
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
@@ -3107,11 +3127,14 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               }
               className="bg-[var(--panel-2)] text-[var(--text)] text-[10px] font-bold border border-[var(--border)] rounded-lg px-1.5 py-1 min-h-[32px]"
             >
-              <option value="16:9">16:9</option>
-              <option value="9:16">9:16</option>
-              <option value="1:1">1:1</option>
-              <option value="4:5">4:5</option>
-              <option value="21:9">21:9</option>
+              {Array.from(new Set([
+                ...(appConfig?.editorOptions?.aspectRatios || ['16:9', '9:16', '1:1']),
+                ...(project.aspect ? [project.aspect] : []),
+              ])).map((ratio) => (
+                <option key={ratio} value={ratio}>
+                  {ratio}
+                </option>
+              ))}
             </select>
 
             <button
@@ -3318,11 +3341,23 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                 }
                 className="bg-[var(--panel)] text-[var(--text)] text-xs border border-[var(--border)] rounded px-2 py-1 focus:ring-1 focus:ring-[var(--accent)] min-h-[32px]"
               >
-                <option value="16:9">16:9 Landscape</option>
-                <option value="9:16">9:16 Portrait</option>
-                <option value="1:1">1:1 Square</option>
-                <option value="4:5">4:5 Instagram</option>
-                <option value="21:9">21:9 Cinema</option>
+                {Array.from(new Set([
+                  ...(appConfig?.editorOptions?.aspectRatios || ['16:9', '9:16', '1:1']),
+                  ...(project.aspect ? [project.aspect] : []),
+                ])).map((ratio) => {
+                  const labels: Record<string, string> = {
+                    '16:9': '16:9 Landscape',
+                    '9:16': '9:16 Portrait',
+                    '1:1': '1:1 Square',
+                    '4:5': '4:5 Instagram',
+                    '21:9': '21:9 Cinema',
+                  };
+                  return (
+                    <option key={ratio} value={ratio}>
+                      {labels[ratio] || ratio}
+                    </option>
+                  );
+                })}
               </select>
             </label>
           </div>

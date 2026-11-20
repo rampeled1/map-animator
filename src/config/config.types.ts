@@ -144,6 +144,61 @@ export interface WebsiteConfig {
   };
 }
 
+export interface ProjectDefaultsConfig {
+  durationSec: number;
+  durationPreset: number | 'custom';
+  aspectRatio: '16:9' | '9:16' | '1:1';
+  size: 480 | 720 | 1080 | 1440 | 2160;
+  fps: 24 | 25 | 30 | 50 | 60;
+  includeMapCredit: boolean;
+  camera: {
+    preset: 'whole_tour' | 'fly_along';
+    smoothness: number;
+    pitch: number;
+  };
+  route: {
+    color: string;
+    width: number;
+    style: 'solid' | 'dashed' | 'dotted';
+  };
+  scene: {
+    holdStartSec: number;
+    holdEndSec: number;
+    mapThemeId: string;
+  };
+  overlays: {
+    showDistance: boolean;
+    showAltitude: boolean;
+    showSpeed: boolean;
+    showElevationProfile: boolean;
+    showCompass: boolean;
+    unit: 'metric' | 'imperial';
+    theme: 'dark' | 'light';
+  };
+}
+
+export interface EditorOptionsConfig {
+  aspectRatios: ('16:9' | '9:16' | '1:1')[];
+  resolutions: (480 | 720 | 1080 | 1440 | 2160)[];
+  frameRates: (24 | 25 | 30 | 50 | 60)[];
+  durationPresetsSec: number[];
+}
+
+export interface AppLimitsConfig {
+  duration: {
+    minSec: number;
+    maxSec: number;
+  };
+  maxPhotosPerScene: number;
+}
+
+export interface AppConfig {
+  schemaVersion: 1;
+  projectDefaults: ProjectDefaultsConfig;
+  editorOptions: EditorOptionsConfig;
+  limits: AppLimitsConfig;
+}
+
 export interface ConfigStorageAdapter {
   getItem: (key: string) => string | null;
   setItem: (key: string, value: string) => void;

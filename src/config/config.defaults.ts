@@ -1,4 +1,4 @@
-import type { TitleFontsConfig, WebsiteConfig } from './config.types.ts';
+import type { AppConfig, TitleFontsConfig, WebsiteConfig } from './config.types.ts';
 
 export const DEFAULT_TITLE_FONTS_CONFIG: TitleFontsConfig = {
   schemaVersion: 1,
@@ -264,5 +264,54 @@ export const DEFAULT_WEBSITE_CONFIG: WebsiteConfig = {
   footer: {
     copyright: '© 2026 Map Animator. All rights reserved.',
     attribution: 'Maps © OpenStreetMap contributors · OpenMapTiles · OpenFreeMap',
+  },
+};
+
+export const DEFAULT_APP_CONFIG: AppConfig = {
+  schemaVersion: 1,
+  projectDefaults: {
+    durationSec: 40,
+    durationPreset: 40,
+    aspectRatio: '16:9',
+    size: 1080,
+    fps: 30,
+    includeMapCredit: true,
+    camera: {
+      preset: 'whole_tour',
+      smoothness: 0.5,
+      pitch: 10,
+    },
+    route: {
+      color: '#ff4d2e',
+      width: 8,
+      style: 'solid',
+    },
+    scene: {
+      holdStartSec: 1,
+      holdEndSec: 2,
+      mapThemeId: 'liberty',
+    },
+    overlays: {
+      showDistance: true,
+      showAltitude: false,
+      showSpeed: false,
+      showElevationProfile: false,
+      showCompass: true,
+      unit: 'metric',
+      theme: 'dark',
+    },
+  },
+  editorOptions: {
+    aspectRatios: ['16:9', '9:16', '1:1'],
+    resolutions: [480, 720, 1080, 1440, 2160],
+    frameRates: [24, 25, 30, 50, 60],
+    durationPresetsSec: [20, 40, 60],
+  },
+  limits: {
+    duration: {
+      minSec: 5,
+      maxSec: 300,
+    },
+    maxPhotosPerScene: 10,
   },
 };
