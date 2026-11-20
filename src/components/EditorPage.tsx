@@ -75,6 +75,8 @@ import {
 } from '../utils/overlayVisuals';
 import { loadTitleFontsConfig } from '../utils/titleFonts';
 import { useAppConfig } from '../config/appConfig';
+import { getAppAccessState } from '../services/appAccessService';
+import { useAppAccessState } from '../services/useAppAccessState';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
 import {
@@ -113,6 +115,7 @@ interface EditorPageProps {
     options?: { importWaypoints: boolean; createDayEndSigns: boolean },
     sceneIndex?: number
   ) => void;
+  onShowExpirationModal?: () => void;
 }
 
 /** Exact `k6` SVG theme swatch from mapanimator.baldinger.se */
@@ -194,8 +197,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   onUpdateProject,
   onBackToHome,
   onImportGPX,
+  onShowExpirationModal,
 }) => {
   const appConfig = useAppConfig();
+  const accessState = useAppAccessState();
   const [currentStep, setCurrentStep] = useState<StepId>('route');
   const [selectedPhotoSignId, setSelectedPhotoSignId] = useState<string | null>(null);
   const [activeFreeDrawSegment, setActiveFreeDrawSegment] = useState<{
@@ -1934,6 +1939,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   };
 
   const handleStartRender = async () => {
+    if (!getAppAccessState(appConfig?.updateUrl).canExportVideo) {
+      onShowExpirationModal?.();
+      return;
+    }
     if (!isMountedRef.current || isRendering) return;
     if (
       activeFreeDrawSegment !== null ||
@@ -2514,6 +2523,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           onFinalizeFreeSegment={finalizeFreeModeDrawing}
           onUndoFreeSegmentPoint={handleUndoFreeSegmentPoint}
           onClearFreeSegmentPoints={handleClearFreeSegmentPoints}
+          onShowExpirationModal={onShowExpirationModal}
         />
       )}
 
@@ -3066,9 +3076,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
                 <button
                   type="button"
-                  disabled={isRendering || projectRoutes.every((r) => r.points.length === 0)}
+                  disabled={!accessState.canExportVideo || isRendering || projectRoutes.every((r) => r.points.length === 0)}
                   onClick={handleStartRender}
-                  className="w-full py-3.5 px-5 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-extrabold text-sm shadow-xl shadow-teal-500/25 transition-all flex items-center justify-center space-x-2 cursor-pointer"
+                  data-testid="create-my-video-button"
+                  className="w-full py-3.5 px-5 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-extrabold text-sm shadow-xl shadow-teal-500/25 transition-all flex items-center justify-center space-x-2 cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   <span>{isRendering ? 'Creating video...' : 'Create my video!'}</span>

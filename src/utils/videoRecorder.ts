@@ -5,6 +5,11 @@
  */
 
 import type { AspectRatioOption, Scene } from '../types/index.ts';
+import {
+  APP_EXPIRED_TITLE,
+  APP_EXPIRED_MESSAGE,
+  getAppAccessState,
+} from '../services/appAccessService.ts';
 
 export type ExportResolutionSize = 480 | 720 | 1080 | 1440 | 2160;
 
@@ -177,6 +182,11 @@ export function startCanvasRecording(
   projectName: string,
   options: RenderOptions
 ): { stop: () => void } {
+  const accessState = getAppAccessState();
+  if (!accessState.canExportVideo) {
+    throw new Error(`${APP_EXPIRED_TITLE} ${APP_EXPIRED_MESSAGE}`);
+  }
+
   const mapCanvas = mapContainer.querySelector('canvas') as HTMLCanvasElement | null;
   if (!mapCanvas) {
     throw new Error('No map canvas available for rendering.');

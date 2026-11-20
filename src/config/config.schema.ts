@@ -13,6 +13,18 @@ import type {
   WhyReason,
 } from './config.types.ts';
 
+export function isSafeHttpsUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export function isSafeHttpOrRelativeUrl(url: unknown): url is string {
   if (typeof url !== 'string') return false;
   const trimmed = url.trim();
@@ -468,8 +480,11 @@ export function validateAppConfig(raw: unknown): AppConfig | null {
   const unit = overlays.unit === 'metric' || overlays.unit === 'imperial' ? overlays.unit : 'metric';
   const overlayTheme = overlays.theme === 'dark' || overlays.theme === 'light' ? overlays.theme : 'dark';
 
+  const updateUrl = isSafeHttpsUrl(obj.updateUrl) ? obj.updateUrl.trim() : undefined;
+
   return {
     schemaVersion: 1,
+    ...(updateUrl ? { updateUrl } : {}),
     projectDefaults: {
       durationSec,
       durationPreset,

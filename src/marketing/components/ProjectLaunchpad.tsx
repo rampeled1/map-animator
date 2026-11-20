@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { MapProject } from '../../types';
 import { projectStorage } from '../../utils/indexedDbStorage';
+import { useAppAccessState } from '../../services/useAppAccessState';
 import { createPortal } from 'react-dom';
 
 interface ProjectLaunchpadProps {
@@ -9,6 +10,7 @@ interface ProjectLaunchpadProps {
   onOpenProject: (project: MapProject) => void;
   onImportProjectFile: (file: File) => void;
   onDeleteProject: (id: string) => void;
+  onShowExpirationModal?: () => void;
 }
 
 export const ProjectLaunchpad: React.FC<ProjectLaunchpadProps> = ({
@@ -17,15 +19,21 @@ export const ProjectLaunchpad: React.FC<ProjectLaunchpadProps> = ({
   onOpenProject,
   onImportProjectFile,
   onDeleteProject,
+  onShowExpirationModal,
 }) => {
   const [projectName, setProjectName] = useState('');
   const [faqOpen, setFaqOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const accessState = useAppAccessState();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!accessState.canCreateProject) {
+      onShowExpirationModal?.();
+      return;
+    }
     const name = projectName.trim() || 'Alps by motorcycle';
     onCreateProject(name);
   };
@@ -73,7 +81,9 @@ export const ProjectLaunchpad: React.FC<ProjectLaunchpadProps> = ({
             />
             <button
               type="submit"
-              className="marketing-btn-primary px-6 py-3 text-sm font-bold whitespace-nowrap shadow-md"
+              disabled={!accessState.canCreateProject}
+              aria-disabled={!accessState.canCreateProject}
+              className="marketing-btn-primary px-6 py-3 text-sm font-bold whitespace-nowrap shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Create Project
             </button>

@@ -934,4 +934,36 @@ describe('Phase 3 App Configuration (app.json) & Runtime Store', () => {
       assert.ok(combinedChoices.includes(legacyAspect), 'Legacy aspect ratio must be retained in available choices');
     });
   });
+
+  describe('Update URL Validation (updateUrl)', () => {
+    it('accepts valid HTTPS updateUrl values in app.json', () => {
+      const withValidHttps = validateAppConfig({
+        ...DEFAULT_APP_CONFIG,
+        updateUrl: '  https://mapanimator.example.com/downloads/latest  ',
+      });
+      assert.ok(withValidHttps !== null);
+      assert.equal(withValidHttps.updateUrl, 'https://mapanimator.example.com/downloads/latest');
+    });
+
+    it('gracefully drops missing, empty, HTTP, javascript:, or malformed updateUrl without failing config load', () => {
+      const invalidUrls = [
+        undefined,
+        '',
+        '   ',
+        'http://insecure.example.com/download',
+        'javascript:alert(1)',
+        'not-a-valid-url',
+        12345,
+      ];
+
+      for (const badUrl of invalidUrls) {
+        const validated = validateAppConfig({
+          ...DEFAULT_APP_CONFIG,
+          updateUrl: badUrl,
+        });
+        assert.ok(validated !== null, `Config must remain valid even when updateUrl is ${String(badUrl)}`);
+        assert.equal(validated.updateUrl, undefined, `Invalid updateUrl ${String(badUrl)} must be sanitized to undefined`);
+      }
+    });
+  });
 });
