@@ -243,6 +243,7 @@ describe('Phase 3 App Configuration (app.json) & Runtime Store', () => {
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.route.color, '#ff4d2e');
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.route.width, 8);
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.route.style, 'solid');
+    assert.equal(DEFAULT_APP_CONFIG.projectDefaults.route.gap, 6);
 
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.overlays.showAltitude, false);
     assert.equal(DEFAULT_APP_CONFIG.projectDefaults.overlays.showElevationProfile, false);
@@ -932,6 +933,38 @@ describe('Phase 3 App Configuration (app.json) & Runtime Store', () => {
 
       assert.deepEqual(combinedChoices, ['16:9', '1:1', '4:5']);
       assert.ok(combinedChoices.includes(legacyAspect), 'Legacy aspect ratio must be retained in available choices');
+    });
+  });
+
+  describe('Update URL Validation (updateUrl)', () => {
+    it('accepts valid HTTPS updateUrl values in app.json', () => {
+      const withValidHttps = validateAppConfig({
+        ...DEFAULT_APP_CONFIG,
+        updateUrl: '  https://mapanimator.example.com/downloads/latest  ',
+      });
+      assert.ok(withValidHttps !== null);
+      assert.equal(withValidHttps.updateUrl, 'https://mapanimator.example.com/downloads/latest');
+    });
+
+    it('gracefully drops missing, empty, HTTP, javascript:, or malformed updateUrl without failing config load', () => {
+      const invalidUrls = [
+        undefined,
+        '',
+        '   ',
+        'http://insecure.example.com/download',
+        'javascript:alert(1)',
+        'not-a-valid-url',
+        12345,
+      ];
+
+      for (const badUrl of invalidUrls) {
+        const validated = validateAppConfig({
+          ...DEFAULT_APP_CONFIG,
+          updateUrl: badUrl,
+        });
+        assert.ok(validated !== null, `Config must remain valid even when updateUrl is ${String(badUrl)}`);
+        assert.equal(validated.updateUrl, undefined, `Invalid updateUrl ${String(badUrl)} must be sanitized to undefined`);
+      }
     });
   });
 });

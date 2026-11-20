@@ -15,6 +15,8 @@ import { calculateTrackStats } from '../utils/gpxParser';
 import { notify, dismissNotification } from '../utils/notificationStore';
 import { validateRouteStops } from '../utils/routeValidation';
 import { useAppConfig, clampCustomDuration } from '../config/appConfig';
+import { getAppAccessState } from '../services/appAccessService';
+import { useAppAccessState } from '../services/useAppAccessState';
 import {
   FLY_ALONG_MIN_ZOOM,
   FLY_ALONG_MAX_ZOOM,
@@ -103,6 +105,7 @@ interface RouteEditorPanelProps {
   onFinalizeFreeSegment?: () => void;
   onUndoFreeSegmentPoint?: (fromStopId: string, toStopId: string) => void;
   onClearFreeSegmentPoints?: (fromStopId: string, toStopId: string) => void;
+  onShowExpirationModal?: () => void;
 }
 
 interface JourneyStop {
@@ -183,9 +186,11 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   onFinalizeFreeSegment,
   onUndoFreeSegmentPoint,
   onClearFreeSegmentPoints,
+  onShowExpirationModal,
 }) => {
   const activeRoute = routes.find((r) => r.id === activeRouteId) || routes[0];
   const appConfig = useAppConfig();
+  const accessState = useAppAccessState();
   const presets = appConfig?.editorOptions?.durationPresetsSec || [20, 40, 60];
   const minDurationSec = appConfig?.limits?.duration?.minSec ?? 5;
   const maxDurationSec = appConfig?.limits?.duration?.maxSec ?? 300;
@@ -927,6 +932,10 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
   const routeValidationNotifIdRef = useRef<string | null>(null);
 
   const handleCreateJourney = async () => {
+    if (!getAppAccessState().canCreateRoute) {
+      onShowExpirationModal?.();
+      return;
+    }
     if (!activeRoute || isBuildingRoute) return;
     onSetActiveFreeDrawSegment?.(null);
 
@@ -1125,6 +1134,7 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
               color: activeRoute.color,
               width: activeRoute.width,
               style: activeRoute.style,
+              gap: canonicalRoute?.gap ?? activeRoute.gap,
               basePaceSecPerKm: canonicalRoute?.basePaceSecPerKm,
               startOffsetSec: canonicalRoute?.startOffsetSec,
               stops: canonicalStops,
@@ -1572,9 +1582,10 @@ export const RouteEditorPanel: React.FC<RouteEditorPanelProps> = React.memo(({
         <div className="space-y-2">
           <button
             type="button"
-            disabled={isBuildingRoute}
+            disabled={isBuildingRoute || !accessState.canCreateRoute}
             onClick={handleCreateJourney}
-            className="w-full py-3 px-4 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-extrabold text-sm shadow-lg shadow-teal-500/20 transition-all flex items-center justify-center space-x-2 cursor-pointer"
+            data-testid="create-my-route-button"
+            className="w-full py-3 px-4 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-extrabold text-sm shadow-lg shadow-teal-500/20 transition-all flex items-center justify-center space-x-2 cursor-pointer"
           >
             {isBuildingRoute ? (
               <>

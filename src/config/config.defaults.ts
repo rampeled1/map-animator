@@ -285,6 +285,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
       color: '#ff4d2e',
       width: 8,
       style: 'solid',
+      gap: 6,
     },
     scene: {
       holdStartSec: 1,

@@ -19,6 +19,7 @@ interface MarketingPageProps {
   onOpenProject: (project: MapProject) => void;
   onImportProjectFile: (file: File) => void;
   onDeleteProject: (id: string) => void;
+  onShowExpirationModal?: () => void;
 }
 
 export const MarketingPage: React.FC<MarketingPageProps> = ({
@@ -27,6 +28,7 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({
   onOpenProject,
   onImportProjectFile,
   onDeleteProject,
+  onShowExpirationModal,
 }) => {
   useEffect(() => {
     void ensureWebsiteConfigLoaded();
@@ -76,6 +78,7 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({
           onOpenProject={onOpenProject}
           onImportProjectFile={onImportProjectFile}
           onDeleteProject={onDeleteProject}
+          onShowExpirationModal={onShowExpirationModal}
         />
 
         <FinalCtaSection onStartCreating={handleScrollToLaunchpad} />

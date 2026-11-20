@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { MapProject } from '../types';
 import { projectStorage } from '../utils/indexedDbStorage';
+import { useAppAccessState } from '../services/useAppAccessState';
 import { createPortal } from 'react-dom';
 
 interface HomePageProps {
@@ -9,6 +10,7 @@ interface HomePageProps {
   onOpenProject: (project: MapProject) => void;
   onImportProjectFile: (file: File) => void;
   onDeleteProject: (id: string) => void;
+  onShowExpirationModal?: () => void;
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -17,12 +19,14 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenProject,
   onImportProjectFile,
   onDeleteProject,
+  onShowExpirationModal,
 }) => {
   const [projectName, setProjectName] = useState('');
   const [faqOpen, setFaqOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const accessState = useAppAccessState();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -38,6 +42,10 @@ export const HomePage: React.FC<HomePageProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!accessState.canCreateProject) {
+      onShowExpirationModal?.();
+      return;
+    }
     const name = projectName.trim() || 'Alps by motorcycle';
     onCreateProject(name);
   };
@@ -112,7 +120,13 @@ export const HomePage: React.FC<HomePageProps> = ({
                   placeholder="Name your project, e.g. Alps by motorcycle"
                   aria-label="Project name"
                 />
-                <button type="submit">Create project</button>
+                <button
+                  type="submit"
+                  disabled={!accessState.canCreateProject}
+                  className="disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Create project
+                </button>
               </form>
 
               <div className="start-alt">

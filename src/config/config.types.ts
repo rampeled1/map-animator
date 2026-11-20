@@ -160,6 +160,7 @@ export interface ProjectDefaultsConfig {
     color: string;
     width: number;
     style: 'solid' | 'dashed' | 'dotted';
+    gap?: number;
   };
   scene: {
     holdStartSec: number;
@@ -194,6 +195,7 @@ export interface AppLimitsConfig {
 
 export interface AppConfig {
   schemaVersion: 1;
+  updateUrl?: string;
   projectDefaults: ProjectDefaultsConfig;
   editorOptions: EditorOptionsConfig;
   limits: AppLimitsConfig;

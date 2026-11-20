@@ -75,6 +75,8 @@ import {
 } from '../utils/overlayVisuals';
 import { loadTitleFontsConfig } from '../utils/titleFonts';
 import { useAppConfig } from '../config/appConfig';
+import { getAppAccessState } from '../services/appAccessService';
+import { useAppAccessState } from '../services/useAppAccessState';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
 import {
@@ -113,6 +115,7 @@ interface EditorPageProps {
     options?: { importWaypoints: boolean; createDayEndSigns: boolean },
     sceneIndex?: number
   ) => void;
+  onShowExpirationModal?: () => void;
 }
 
 /** Exact `k6` SVG theme swatch from mapanimator.baldinger.se */
@@ -194,8 +197,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   onUpdateProject,
   onBackToHome,
   onImportGPX,
+  onShowExpirationModal,
 }) => {
   const appConfig = useAppConfig();
+  const accessState = useAppAccessState();
   const [currentStep, setCurrentStep] = useState<StepId>('route');
   const [selectedPhotoSignId, setSelectedPhotoSignId] = useState<string | null>(null);
   const [activeFreeDrawSegment, setActiveFreeDrawSegment] = useState<{
@@ -1577,6 +1582,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
         color: updated.color || canonical?.color || '#ff4d2e',
         width: updated.width ?? (canonical?.width || 8),
         style: updated.style || canonical?.style || 'solid',
+        gap: updated.gap ?? canonical?.gap ?? 6,
         hideLine: updated.hideLine,
         symbolScale: updated.symbolScale,
         startOffsetSec: updated.startOffsetSec,
@@ -1934,6 +1940,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   };
 
   const handleStartRender = async () => {
+    if (!getAppAccessState(appConfig?.updateUrl).canExportVideo) {
+      onShowExpirationModal?.();
+      return;
+    }
     if (!isMountedRef.current || isRendering) return;
     if (
       activeFreeDrawSegment !== null ||
@@ -2514,6 +2524,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
           onFinalizeFreeSegment={finalizeFreeModeDrawing}
           onUndoFreeSegmentPoint={handleUndoFreeSegmentPoint}
           onClearFreeSegmentPoints={handleClearFreeSegmentPoints}
+          onShowExpirationModal={onShowExpirationModal}
         />
       )}
 
@@ -2781,6 +2792,50 @@ export const EditorPage: React.FC<EditorPageProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* Gap Slider (Shared between Dotted and Dashed) */}
+            {(activeRoute.style === 'dashed' || activeRoute.style === 'dotted') && (
+              <div
+                className="p-3 bg-[#1e293b]/70 border border-slate-700/80 rounded-xl space-y-1.5"
+                data-testid="route-gap-control"
+              >
+                <div className="flex justify-between items-center text-slate-300">
+                  <span className="font-semibold text-xs">Gap</span>
+                  <span
+                    className="font-mono text-teal-400 text-xs font-bold"
+                    data-testid="route-gap-value"
+                  >
+                    {(activeRoute.gap ?? 6)}px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="2"
+                  max="30"
+                  step="1"
+                  aria-label="Route line gap"
+                  data-testid="route-gap-slider"
+                  value={activeRoute.gap ?? 6}
+                  onPointerDown={() => pushUndoSnapshot()}
+                  onKeyDown={(e) => {
+                    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                      pushUndoSnapshot();
+                    }
+                  }}
+                  onChange={(e) =>
+                    handleUpdateRoute(
+                      { ...activeRoute, gap: parseInt(e.target.value, 10) },
+                      true
+                    )
+                  }
+                  className="w-full h-1.5 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-teal-500"
+                />
+                <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                  <span>2px</span>
+                  <span>30px</span>
+                </div>
+              </div>
+            )}
 
             {/* Vehicle Size */}
             <div className="space-y-2.5">
@@ -3066,9 +3121,10 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
                 <button
                   type="button"
-                  disabled={isRendering || projectRoutes.every((r) => r.points.length === 0)}
+                  disabled={!accessState.canExportVideo || isRendering || projectRoutes.every((r) => r.points.length === 0)}
                   onClick={handleStartRender}
-                  className="w-full py-3.5 px-5 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 text-slate-950 font-extrabold text-sm shadow-xl shadow-teal-500/25 transition-all flex items-center justify-center space-x-2 cursor-pointer"
+                  data-testid="create-my-video-button"
+                  className="w-full py-3.5 px-5 rounded-xl bg-teal-500 hover:bg-teal-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-extrabold text-sm shadow-xl shadow-teal-500/25 transition-all flex items-center justify-center space-x-2 cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   <span>{isRendering ? 'Creating video...' : 'Create my video!'}</span>

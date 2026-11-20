@@ -5,6 +5,8 @@ import { MapProject } from './types';
 import { parseRouteFile } from './utils/gpxParser';
 import { projectStorage, createNewProject } from './utils/indexedDbStorage';
 import { loadAppConfig, useAppConfig } from './config/appConfig';
+import { getAppAccessState } from './services/appAccessService';
+import { ExpirationModal } from './components/ExpirationModal';
 import { ToastBanner } from './components/ToastBanner';
 import { notify } from './utils/notificationStore';
 import { applyImportedRouteTiming } from './utils/routeTiming';
@@ -13,6 +15,7 @@ export const App: React.FC = () => {
   const [projects, setProjects] = useState<MapProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [isStorageInitialized, setIsStorageInitialized] = useState(false);
+  const [expirationModalOpen, setExpirationModalOpen] = useState(false);
   const appConfig = useAppConfig();
 
   useEffect(() => {
@@ -93,6 +96,11 @@ export const App: React.FC = () => {
   };
 
   const handleCreateProject = async (name: string) => {
+    const access = getAppAccessState(appConfig?.updateUrl);
+    if (!access.canCreateProject) {
+      setExpirationModalOpen(true);
+      return;
+    }
     const summaries = await projectStorage.listProjects();
     const newProj = createNewProject(summaries, appConfig);
     if (name.trim()) {
@@ -261,6 +269,12 @@ export const App: React.FC = () => {
           onUpdateProject={handleUpdateProject}
           onBackToHome={handleBackToHome}
           onImportGPX={handleImportGPX}
+          onShowExpirationModal={() => setExpirationModalOpen(true)}
+        />
+        <ExpirationModal
+          isOpen={expirationModalOpen}
+          updateUrl={appConfig?.updateUrl}
+          onClose={() => setExpirationModalOpen(false)}
         />
         <ToastBanner />
       </>
@@ -275,6 +289,12 @@ export const App: React.FC = () => {
         onOpenProject={(proj) => openProject(proj.id)}
         onDeleteProject={handleDeleteProject}
         onImportProjectFile={handleImportProjectFile}
+        onShowExpirationModal={() => setExpirationModalOpen(true)}
+      />
+      <ExpirationModal
+        isOpen={expirationModalOpen}
+        updateUrl={appConfig?.updateUrl}
+        onClose={() => setExpirationModalOpen(false)}
       />
       <ToastBanner />
     </>

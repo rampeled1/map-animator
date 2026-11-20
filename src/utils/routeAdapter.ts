@@ -91,6 +91,7 @@ export function getAdaptedCanonicalRoute(canonical?: CanonicalRoute): Route {
     color: canonical.color,
     width: canonical.width,
     style: canonical.style,
+    gap: canonical.gap,
     transportType: primaryTransport as any,
     hideLine: canonical.hideLine,
     symbolScale: canonical.symbolScale,
