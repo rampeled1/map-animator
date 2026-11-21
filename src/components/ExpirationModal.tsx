@@ -4,6 +4,7 @@ import {
   APP_EXPIRED_TITLE,
   APP_EXPIRED_MESSAGE,
 } from '../services/appAccessService';
+import { openExternalUrl } from '../platform/platformAdapter';
 
 interface ExpirationModalProps {
   isOpen: boolean;
@@ -39,7 +40,7 @@ export const ExpirationModal: React.FC<ExpirationModalProps> = ({
       setUrlUnavailableNotice(true);
       return;
     }
-    window.open(updateUrl, '_blank', 'noopener,noreferrer');
+    openExternalUrl(updateUrl);
   };
 
   return createPortal(

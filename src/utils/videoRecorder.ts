@@ -10,6 +10,7 @@ import {
   APP_EXPIRED_MESSAGE,
   getAppAccessState,
 } from '../services/appAccessService.ts';
+import { saveExportedBlob } from '../platform/platformAdapter.ts';
 
 export type ExportResolutionSize = 480 | 720 | 1080 | 1440 | 2160;
 
@@ -326,29 +327,57 @@ export function startCanvasRecording(
     const blob = new Blob(chunks, { type: mimeType });
     const filename = `${projectName.toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'map-animation'}.${ext}`;
 
-    // Trigger instant browser download
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    // Save video (native Share Sheet with 'Save Video' on iOS, browser download on Web/Desktop)
+    void saveExportedBlob(blob, filename);
 
     options.onFinish?.(blob, filename);
   };
 
-  // Report 0% immediately and drive frame 0 before starting MediaRecorder
+  // Report 0% immediately and prepare frame 0 before starting MediaRecorder
   options.onProgress?.(0, 'Rendering frame (0%)...');
-  const startPerf = performance.now();
-  let lastPerf = startPerf;
+  const initPerf = performance.now();
+  let startPerf: number | null = null;
+  let lastPerf = initPerf;
   let lastReportedProgress = 0;
-  let lastProgressReportTime = startPerf;
+  let lastProgressReportTime = initPerf;
   const totalMs = durationSec * 1000;
 
+  const drawCompositeFrame = (elapsedSec: number) => {
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+    const rect = computeExportDrawRect(mapCanvas.width, mapCanvas.height, width, height);
+    ctx.drawImage(
+      mapCanvas,
+      rect.sx,
+      rect.sy,
+      rect.sw,
+      rect.sh,
+      rect.dx,
+      rect.dy,
+      rect.dw,
+      rect.dh
+    );
+    if (latestOverlayImg) {
+      const imgW = latestOverlayImg.naturalWidth || latestOverlayImg.width || width;
+      const imgH = latestOverlayImg.naturalHeight || latestOverlayImg.height || height;
+      const overlayRect = computeExportDrawRect(imgW, imgH, width, height);
+      ctx.drawImage(
+        latestOverlayImg,
+        overlayRect.sx,
+        overlayRect.sy,
+        overlayRect.sw,
+        overlayRect.sh,
+        overlayRect.dx,
+        overlayRect.dy,
+        overlayRect.dw,
+        overlayRect.dh
+      );
+    }
+    options.onDrawOverlay?.(ctx, width, height, elapsedSec);
+  };
+
   try {
-    options.onFrame?.(0, 0, startPerf);
+    options.onFrame?.(0, 0, initPerf);
   } catch (err: any) {
     errored = true;
     cleanup();
@@ -357,10 +386,16 @@ export function startCanvasRecording(
   }
 
   updateSvgSnapshot();
-  recorder.start(100);
+  drawCompositeFrame(0);
 
   const renderCompositeLoop = (now: number) => {
     if (!active) return;
+
+    if (startPerf === null) {
+      startPerf = now;
+      lastPerf = now;
+      lastProgressReportTime = now;
+    }
 
     const elapsedMs = Math.max(0, now - startPerf);
     const elapsedSec = Math.min(durationSec, elapsedMs / 1000);
@@ -383,39 +418,7 @@ export function startCanvasRecording(
       return;
     }
 
-    if (ctx) {
-      ctx.clearRect(0, 0, width, height);
-      const rect = computeExportDrawRect(mapCanvas.width, mapCanvas.height, width, height);
-      ctx.drawImage(
-        mapCanvas,
-        rect.sx,
-        rect.sy,
-        rect.sw,
-        rect.sh,
-        rect.dx,
-        rect.dy,
-        rect.dw,
-        rect.dh
-      );
-      if (latestOverlayImg) {
-        const imgW = latestOverlayImg.naturalWidth || latestOverlayImg.width || width;
-        const imgH = latestOverlayImg.naturalHeight || latestOverlayImg.height || height;
-        const overlayRect = computeExportDrawRect(imgW, imgH, width, height);
-        ctx.drawImage(
-          latestOverlayImg,
-          overlayRect.sx,
-          overlayRect.sy,
-          overlayRect.sw,
-          overlayRect.sh,
-          overlayRect.dx,
-          overlayRect.dy,
-          overlayRect.dw,
-          overlayRect.dh
-        );
-      }
-      options.onDrawOverlay?.(ctx, width, height, elapsedSec);
-    }
-
+    drawCompositeFrame(elapsedSec);
     updateSvgSnapshot();
 
     const progress = Math.min(100, Math.round((elapsedMs / totalMs) * 100));
@@ -439,7 +442,13 @@ export function startCanvasRecording(
     rafId = requestAnimationFrame(renderCompositeLoop);
   };
 
-  rafId = requestAnimationFrame(renderCompositeLoop);
+  recorder.onstart = () => {
+    if (!active || cancelled || errored) return;
+    startPerf = null;
+    rafId = requestAnimationFrame(renderCompositeLoop);
+  };
+
+  recorder.start(100);
 
   return {
     stop: () => {

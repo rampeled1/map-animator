@@ -1553,6 +1553,13 @@ export const MapViewer = forwardRef<MapViewerHandle, MapViewerProps>(({
       map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
     }
 
+    map.on('load', () => {
+      map.resize();
+    });
+    requestAnimationFrame(() => {
+      map.resize();
+    });
+
     let rafId = 0;
     const triggerSync = () => {
       // Prevent redundant React re-renders during active playback (playback is already driven by currentTime or quick preview)

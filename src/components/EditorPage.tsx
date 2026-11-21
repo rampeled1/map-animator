@@ -77,6 +77,7 @@ import { loadTitleFontsConfig } from '../utils/titleFonts';
 import { useAppConfig } from '../config/appConfig';
 import { getAppAccessState } from '../services/appAccessService';
 import { useAppAccessState } from '../services/useAppAccessState';
+import { notifyDesktopExportActive } from '../platform/platformAdapter';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
 import {
@@ -2460,8 +2461,13 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   };
 
   useEffect(() => {
+    notifyDesktopExportActive(isRendering);
+  }, [isRendering]);
+
+  useEffect(() => {
     isMountedRef.current = true;
     return () => {
+      notifyDesktopExportActive(false);
       isMountedRef.current = false;
       exportSessionIdRef.current += 1;
       exportRecorderRef.current?.stop();
@@ -3138,13 +3144,13 @@ export const EditorPage: React.FC<EditorPageProps> = ({
 
   return (
     <div
-      className="editor h-screen w-screen max-w-full flex flex-col bg-[var(--bg)] text-[var(--text)] overflow-hidden"
+      className="editor h-screen w-full max-w-full flex flex-col bg-[var(--bg)] text-[var(--text)] overflow-hidden"
       data-experience={experience}
       data-tier={tier}
     >
       {/* 1. Top Bar (Adaptive for Mobile / Tablet / Desktop) */}
       {experience === 'mobile' ? (
-        <header className="topbar h-12 border-b border-[var(--border)] bg-[var(--panel)] px-2.5 flex items-center justify-between gap-1.5 z-30 shrink-0">
+        <header className="topbar min-h-[calc(3rem+env(safe-area-inset-top,0px))] pt-[env(safe-area-inset-top,0px)] border-b border-[var(--border)] bg-[var(--panel)] px-2.5 flex items-center justify-between gap-1.5 z-30 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <button
               type="button"

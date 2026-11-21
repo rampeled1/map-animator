@@ -125,19 +125,50 @@ export function classifyViewport(width: number, height: number): {
 
 export function useResponsiveLayout() {
   const [state, setState] = useState(() => {
-    const w = typeof window !== 'undefined' ? window.innerWidth : 1440;
-    const h = typeof window !== 'undefined' ? window.innerHeight : 900;
+    const w = typeof window !== 'undefined'
+      ? (window.innerWidth || document.documentElement?.clientWidth || 1440)
+      : 1440;
+    const h = typeof window !== 'undefined'
+      ? (window.innerHeight || document.documentElement?.clientHeight || 900)
+      : 900;
     return classifyViewport(w, h);
   });
 
   useEffect(() => {
     const handleResize = () => {
-      setState(classifyViewport(window.innerWidth, window.innerHeight));
+      const w = window.innerWidth || document.documentElement?.clientWidth;
+      const h = window.innerHeight || document.documentElement?.clientHeight;
+      if (w && h && w > 0 && h > 0) {
+        setState((prev) => {
+          const next = classifyViewport(w, h);
+          if (
+            prev.width === next.width &&
+            prev.height === next.height &&
+            prev.tier === next.tier &&
+            prev.experience === next.experience &&
+            prev.isPortrait === next.isPortrait
+          ) {
+            return prev;
+          }
+          return next;
+        });
+      }
     };
+
+    // 1. Immediately evaluate on mount
+    handleResize();
+
+    // 2. Schedule re-evaluation after initial WKWebView paint
+    const rafId = requestAnimationFrame(handleResize);
+    const timer1 = setTimeout(handleResize, 50);
+    const timer2 = setTimeout(handleResize, 200);
 
     window.addEventListener('resize', handleResize);
     window.addEventListener('orientationchange', handleResize);
     return () => {
+      cancelAnimationFrame(rafId);
+      clearTimeout(timer1);
+      clearTimeout(timer2);
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('orientationchange', handleResize);
     };

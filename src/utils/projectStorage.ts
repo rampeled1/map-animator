@@ -1,4 +1,5 @@
 import type { MapProject, CameraModePreset, DurationPreset, AspectRatioOption } from '../types/index.ts';
+import { saveExportedBlob } from '../platform/platformAdapter.ts';
 
 /**
  * Ensures backward-compatible defaults for saved and imported projects.
@@ -33,16 +34,8 @@ export function migrateProjectDefaults(project: Partial<MapProject>): MapProject
 export function exportProjectFile(project: MapProject): void {
   const data = JSON.stringify(project, null, 2);
   const blob = new Blob([data], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
   const safeName = project.name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-') || 'project';
-
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${safeName}.mapanim`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  void saveExportedBlob(blob, `${safeName}.mapanim`);
 }
 
 export async function importProjectFromFile(file: File): Promise<MapProject> {
