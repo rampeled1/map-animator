@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Map Animator by JUSTDOIT</title>
+  <desc id="desc">A premium circular dark teal and metallic gold emblem with stylized mountain peaks, a curved filmstrip and an orange play symbol. MAP ANIMATOR is the product name and BY JUSTDOIT is the parent brand.</desc>
+  <defs>
+    <radialGradient id="bg" cx="48%" cy="38%" r="72%">
+      <stop offset="0" stop-color="#073b43"/>
+      <stop offset=".58" stop-color="#03242b"/>
+      <stop offset="1" stop-color="#010d12"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff0a6"/>
+      <stop offset=".22" stop-color="#ffc94f"/>
+      <stop offset=".52" stop-color="#d97812"/>
+      <stop offset=".78" stop-color="#ffbf3d"/>
+      <stop offset="1" stop-color="#8d4309"/>
+    </linearGradient>
+    <linearGradient id="snow" x1="0" y1="0" x2=".2" y2="1">
+      <stop offset="0" stop-color="#fff9df"/>
+      <stop offset="1" stop-color="#d9d4c3"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd15b"/>
+      <stop offset=".5" stop-color="#ff970d"/>
+      <stop offset="1" stop-color="#c65305"/>
+    </linearGradient>
+    <linearGradient id="film" x1="0" y1="0" x2=".9" y2="1">
+      <stop offset="0" stop-color="#fff8dc"/>
+      <stop offset=".45" stop-color="#c8c4b7"/>
+      <stop offset="1" stop-color="#5b625f"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="10" result="blur"/>
+      <feOffset dy="8" result="offset"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".65"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="inner"><circle cx="512" cy="512" r="455"/></clipPath>
+  </defs>
+  <!-- Circular medallion -->
+  <circle cx="512" cy="512" r="493" fill="#01090d"/>
+  <circle cx="512" cy="512" r="481" fill="url(#gold)"/>
+  <circle cx="512" cy="512" r="462" fill="#071a20"/>
+  <circle cx="512" cy="512" r="455" fill="url(#bg)" stroke="#f6c45b" stroke-width="3"/>
+  <g clip-path="url(#inner)">
+    <ellipse cx="500" cy="355" rx="410" ry="255" fill="#0a3440" opacity=".25"/>
+    <!-- mountain sweep -->
+    <path d="M145 396 L260 300 L315 329 L421 205 L468 246 L535 129 L590 213 L626 193 L704 297 L758 274 L883 397 L755 360 L704 326 L650 347 L592 280 L548 315 L505 246 L457 326 L414 298 L340 369 L290 344 L220 405 Z" fill="#071a20" opacity=".72"/>
+    <path d="M145 397 L265 292 L316 326 L421 205 L466 244 L535 128 L588 211 L628 190 L704 296 L758 273 L883 397 L754 355 L700 323 L649 343 L590 275 L548 310 L505 240 L457 321 L414 293 L340 364 L289 339 L220 400 Z" fill="url(#gold)"/>
+    <path d="M421 205 L466 244 L535 128 L588 211 L559 201 L535 164 L508 235 L477 281 L462 260 L440 292 L414 293 L457 321 L505 240 L548 310 L590 275 L628 190 L604 233 L580 222 L552 247 L535 206 L516 261 L491 294 L470 277 L448 315 L414 293 Z" fill="url(#snow)"/>
+    <path d="M265 292 L316 326 L421 205 L378 293 L343 333 L316 326 L289 355 L220 400 L280 343 L300 313 Z" fill="#f3b33e" opacity=".92"/>
+    <path d="M588 211 L628 190 L704 296 L758 273 L883 397 L754 355 L700 323 L649 343 L610 298 L675 319 L703 302 L650 237 L628 261 Z" fill="#e88b1d"/>
+    <path d="M535 128 L552 247 L580 222 L590 275 L548 310 L505 240 L516 261 L491 294 L470 277 L500 213 Z" fill="#fff6d9" opacity=".94"/>
+    <path d="M164 404 Q340 370 493 391 Q665 365 853 405" fill="none" stroke="#f6b43e" stroke-width="5" opacity=".8"/>
+    <!-- subtle orbit arc -->
+    <path d="M220 274 Q515 38 790 268" fill="none" stroke="url(#gold)" stroke-width="7" stroke-linecap="round" opacity=".9"/>
+    <!-- title -->
+    <text x="512" y="525" text-anchor="middle" fill="#080f12" font-family="Arial, Helvetica, sans-serif" font-size="91" font-weight="900" font-style="italic" letter-spacing="-3" opacity=".75" transform="translate(0 7)">MAP ANIMATOR</text>
+    <text x="512" y="525" text-anchor="middle" fill="url(#snow)" stroke="#f4e5c1" stroke-width="1.2" paint-order="stroke" font-family="Arial, Helvetica, sans-serif" font-size="91" font-weight="900" font-style="italic" letter-spacing="-3">MAP ANIMATOR</text>
+    <path d="M235 558 Q512 584 789 558" fill="none" stroke="url(#gold)" stroke-width="5" stroke-linecap="round"/>
+    <text x="512" y="615" text-anchor="middle" fill="#f5dba7" font-family="Arial, Helvetica, sans-serif" font-size="36" font-weight="700" letter-spacing="8">BY JUSTDOIT</text>
+    <!-- lower filmstrip sweep -->
+    <path d="M175 794 C270 671 420 654 570 692 C665 716 730 758 824 744 C764 824 657 866 530 854 C385 840 284 884 175 794 Z" fill="#020b10" stroke="#a75b13" stroke-width="10" filter="url(#shadow)"/>
+    <path d="M176 785 C285 676 423 665 565 700 C646 720 701 751 786 747 C704 787 632 811 540 800 C396 782 294 858 176 785 Z" fill="none" stroke="url(#film)" stroke-width="48" stroke-linecap="round"/>
+    <path d="M176 785 C285 676 423 665 565 700 C646 720 701 751 786 747" fill="none" stroke="#101a1d" stroke-width="5" stroke-dasharray="12 20"/>
+    <path d="M194 808 C303 700 427 696 557 727" fill="none" stroke="#171d1c" stroke-width="5" stroke-dasharray="12 20"/>
+    <path d="M413 843 Q545 756 759 754" fill="none" stroke="url(#gold)" stroke-width="8" stroke-linecap="round"/>
+    <!-- play button -->
+    <path d="M504 713 Q504 696 523 706 L666 789 Q683 799 666 810 L523 892 Q504 902 504 882 Z" fill="#080f12" opacity=".8" transform="translate(8 9)"/>
+    <path d="M492 704 Q492 687 511 698 L654 781 Q671 791 654 802 L511 884 Q492 894 492 874 Z" fill="url(#orange)" stroke="#ffd36a" stroke-width="6" stroke-linejoin="round" filter="url(#shadow)"/>
+  </g>
+  <circle cx="512" cy="512" r="481" fill="none" stroke="#ffdf83" stroke-width="3" opacity=".75"/>
+</svg>
