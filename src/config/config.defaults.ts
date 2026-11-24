@@ -116,9 +116,9 @@ export const DEFAULT_WEBSITE_CONFIG: WebsiteConfig = {
       },
       {
         number: '02',
-        title: 'Customize and Animate',
+        title: 'Style Your Map & Add Photos',
         description:
-          'Choose transportation modes, 3D camera angles, photos along the route, and clear two-line stop labels.',
+          'Choose from 20+ cartographic map themes, enable 3D terrain, and place geotagged travel photos along your route.',
         badgeText: 'Visual Styling',
       },
       {
