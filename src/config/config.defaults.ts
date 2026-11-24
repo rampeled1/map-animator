@@ -100,8 +100,8 @@ export const DEFAULT_WEBSITE_CONFIG: WebsiteConfig = {
       'Create beautiful animated travel maps, bring your photos into the journey, and export videos ready to share.',
     primaryCta: 'Start Creating',
     secondaryCta: 'Watch a Demo',
-    demoVideoSrc: 'https://mapanimator.baldinger.se/assets/demo-ComxO6Fi.mp4',
-    demoVideoPoster: 'https://mapanimator.baldinger.se/assets/demo-poster-D6u-3mkb.jpg',
+    demoVideoSrc: '/assets/demo.mp4',
+    demoVideoPoster: '/assets/demo-poster.jpg',
   },
   howItWorks: {
     sectionTitle: 'How It Works',
@@ -116,9 +116,9 @@ export const DEFAULT_WEBSITE_CONFIG: WebsiteConfig = {
       },
       {
         number: '02',
-        title: 'Customize and Animate',
+        title: 'Style Your Map & Add Photos',
         description:
-          'Choose transportation modes, 3D camera angles, photos along the route, and clear two-line stop labels.',
+          'Choose from 20+ cartographic map themes, enable 3D terrain, and place geotagged travel photos along your route.',
         badgeText: 'Visual Styling',
       },
       {

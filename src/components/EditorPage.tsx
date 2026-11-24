@@ -119,7 +119,7 @@ interface EditorPageProps {
   onShowExpirationModal?: () => void;
 }
 
-/** Exact `k6` SVG theme swatch from mapanimator.baldinger.se */
+/** Visual preview swatch rendering land, water, road, and animated path for a map theme */
 const ThemeSwatch: React.FC<{ info: MapTheme }> = ({ info }) => {
   const [land, water, road] = info.swatch;
   const isSat = info.id === 'satellite';
@@ -133,19 +133,19 @@ const ThemeSwatch: React.FC<{ info: MapTheme }> = ({ info }) => {
         </>
       )}
       <path
-        d="M52 0 C58 10 70 12 80 10 V0Z M0 34 C10 30 18 40 26 48 H0Z"
+        d="M50 0 C56 12 68 14 80 12 V0Z M0 32 C12 28 20 38 28 48 H0Z"
         fill={water}
       />
       {!isSat && (
         <path
-          d="M-2 22 C20 16 34 30 54 22 S76 18 82 26"
+          d="M0 24 C22 18 36 28 56 20 S74 16 80 24"
           fill="none"
           stroke={road}
           strokeWidth="3"
         />
       )}
       <path
-        d="M8 40 C24 32 40 12 70 18"
+        d="M10 38 C26 30 42 14 70 18"
         fill="none"
         stroke="#ff4d2e"
         strokeWidth="2.5"
@@ -483,6 +483,7 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   const [destinationPreview, setDestinationPreview] = useState<DestinationPreview | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpTab, setHelpTab] = useState<'guide' | 'shortcuts' | 'heic'>('guide');
+  const [aboutOpen, setAboutOpen] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
 
   const canonicalRoute = project.routes?.[0];
@@ -3312,14 +3313,14 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               <span className="hidden sm:inline">Export .mapanim</span>
             </button>
 
-            <a
-              className="donate-mini text-xs px-2.5 py-1.5 rounded border border-[var(--border)] hover:bg-[var(--panel-2)] text-[var(--text)] min-h-[34px] flex items-center"
-              href="https://www.paypal.com/donate/?hosted_button_id=4Z34EYQP2T548"
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              onClick={() => setAboutOpen(true)}
+              className="donate-mini text-xs px-2.5 py-1.5 rounded border border-[var(--border)] hover:bg-[var(--panel-2)] text-[var(--text)] min-h-[34px] flex items-center transition-colors"
+              title="About Map Animator & Support"
             >
-              ❤️ <span className="hidden lg:inline ml-1">Donate</span>
-            </a>
+              ❤️ <span className="hidden lg:inline ml-1">Support</span>
+            </button>
           </div>
         </header>
       )}
@@ -4079,6 +4080,110 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               <div className="pt-3 border-t border-[var(--border)] text-right">
                 <button
                   onClick={() => setHelpOpen(false)}
+                  className="btn primary"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* About & Support Modal */}
+      {aboutOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+            onClick={() => setAboutOpen(false)}
+          >
+            <div
+              className="bg-[var(--panel)] border border-[var(--border)] rounded-xl shadow-2xl max-w-md w-full p-6 space-y-5 text-[var(--text)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
+                <div className="flex items-center gap-3">
+                  <img
+                    src="/assets/logo-icon.svg"
+                    alt="Map Animator"
+                    className="w-10 h-10 rounded-full object-contain shrink-0 shadow-sm"
+                  />
+                  <div>
+                    <h2 className="text-lg font-bold">Map Animator</h2>
+                    <p className="text-xs text-[var(--muted)]">Version 1.2.0</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setAboutOpen(false)}
+                  className="p-1 rounded-md text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--panel-2)] text-lg leading-none"
+                  aria-label="Close modal"
+                >
+                  ×
+                </button>
+              </div>
+
+              <div className="space-y-4 text-xs leading-relaxed text-[var(--muted)]">
+                <div className="flex flex-col items-center justify-center p-3 rounded-xl bg-[var(--panel-2)] border border-[var(--border)] text-center">
+                  <img
+                    src="/assets/logo-full.svg"
+                    alt="Map Animator by JUSTDOIT"
+                    className="w-32 h-32 object-contain drop-shadow-md mb-2"
+                  />
+                  <p className="text-xs font-semibold text-[var(--text)]">Map Animator</p>
+                  <p className="text-[11px] text-[var(--muted)]">By JUSTDOIT</p>
+                </div>
+
+                <p className="text-sm font-medium text-[var(--text)]">
+                  3D Animated Travel &amp; Route Video Creator
+                </p>
+                <p>
+                  Create stunning 3D animated route videos from GPX traces, waypoints, and travel photos. Rendered with high-fidelity camera kinematics, terrain relief, and customizable map styles.
+                </p>
+
+                <div className="pt-2 border-t border-[var(--border)] space-y-2">
+                  <p className="font-semibold text-[var(--text)]">Official Links &amp; Support</p>
+                  <div className="flex flex-col gap-2">
+                    <a
+                      href="https://www.youtube.com/@JustDoIt-Ver2.0"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 p-2 rounded-lg border border-[var(--border)] hover:bg-[var(--panel-2)] text-[var(--text)] transition-colors"
+                    >
+                      <span className="text-base text-red-500">▶</span>
+                      <div>
+                        <p className="font-medium">YouTube Tutorials &amp; Updates</p>
+                        <p className="text-[11px] text-[var(--muted)]">@JustDoIt-Ver2.0</p>
+                      </div>
+                    </a>
+                    <a
+                      href="https://paypal.me/wiselink"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-2 p-2 rounded-lg border border-orange-500/40 bg-orange-500/5 hover:bg-orange-500/15 text-[var(--text)] transition-colors"
+                    >
+                      <span className="text-base">❤️</span>
+                      <div>
+                        <p className="font-medium text-orange-400">Support Map Animator</p>
+                        <p className="text-[11px] text-[var(--muted)]">Voluntary contribution via PayPal</p>
+                      </div>
+                    </a>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-[var(--border)] space-y-1 text-[11px]">
+                  <p className="font-semibold text-[var(--text)]">Map &amp; Data Attributions</p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    <li>Map data © OpenStreetMap contributors</li>
+                    <li>Vector styling by OpenMapTiles &amp; OpenFreeMap</li>
+                    <li>Satellite imagery © EOxCloudless (Copernicus Sentinel data)</li>
+                    <li>Elevation data by AWS Terrain Tiles</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-[var(--border)] text-right">
+                <button
+                  onClick={() => setAboutOpen(false)}
                   className="btn primary"
                 >
                   Close

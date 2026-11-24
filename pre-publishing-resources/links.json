@@ -1,0 +1,25 @@
+{
+  "paypal": {
+    "url": "https://paypal.me/wiselink",
+    "buttonLabel": "Support Map Animator",
+    "type": "voluntary_support"
+  },
+  "youtube": {
+    "channelUrl": "https://www.youtube.com/@JustDoIt-Ver2.0",
+    "handle": "@JustDoIt-Ver2.0",
+    "type": "official_channel"
+  },
+  "aboutModal": {
+    "productName": "Map Animator",
+    "version": "1.2.0",
+    "tagline": "3D Animated Travel & Route Video Creator",
+    "includeSupportLink": true,
+    "includeYoutubeLink": true,
+    "legalCredits": [
+      "Map data © OpenStreetMap contributors",
+      "Vector styling by OpenMapTiles & OpenFreeMap",
+      "Satellite imagery © EOxCloudless (Copernicus Sentinel data)",
+      "Elevation data by AWS Terrain Tiles"
+    ]
+  }
+}

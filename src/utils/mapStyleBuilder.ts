@@ -78,8 +78,8 @@ function blendHex(hexA: string, hexB: string, t: number): string {
 export const EXTRA_THEMES: ExtraThemeDef[] = [
   {
     id: 'atlas',
-    name: 'Old Atlas',
-    note: 'Engraved coasts and red roads, like a 19th-century atlas',
+    name: 'Vintage Parchment',
+    note: 'Parchment map styling with warm sepia tones, engraved coastlines, and rustic route lines',
     swatch: ['#f3e9cf', '#bcd3d6', '#b5492f'],
     paint: {
       land: '#f3e9cf',
@@ -106,8 +106,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'nautical',
-    name: 'Sea Chart',
-    note: 'Buff land, sea in depth bands and navy coastlines',
+    name: 'Navigational Chart',
+    note: 'Classic maritime nautical chart with distinct depth contours, buff coastal terrain, and marine pathways',
     swatch: ['#f1e6b8', '#d6ebf2', '#8c7a45'],
     paint: {
       land: '#f1e6b8',
@@ -143,8 +143,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'blueprint',
-    name: 'Blueprint',
-    note: 'White lines on drafting blue, like a technical drawing',
+    name: 'Technical Blueprint',
+    note: 'Architectural cyanotype blueprint with crisp drafting lines, coordinate grids, and precision route geometry',
     swatch: ['#1d4f91', '#163d73', '#e6efff'],
     dark: true,
     paint: {
@@ -171,8 +171,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'inkwash',
-    name: 'Ink Wash',
-    note: 'Brush-black ink on paper, with a red seal for countries',
+    name: 'Monochrome Ink',
+    note: 'Traditional sumi-e style monochrome ink wash with organic brush contrasts and subtle crimson markers',
     swatch: ['#f4f1ea', '#d9d9d6', '#2a2a28'],
     paint: {
       land: '#f4f1ea',
@@ -198,8 +198,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'neon',
-    name: 'Neon Night',
-    note: 'Glowing cyan and pink roads on black',
+    name: 'Midnight Cyberpunk',
+    note: 'High-contrast midnight darkscape accented by vivid luminescent cyan and electric magenta transport corridors',
     swatch: ['#0b0b1a', '#05050d', '#ff2fd6'],
     dark: true,
     paint: {
@@ -223,8 +223,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'synthwave',
-    name: 'Synthwave',
-    note: 'Purple dusk with hot pink roads and a gold motorway',
+    name: 'Retro Horizon',
+    note: '1980s retro-futurist aesthetic featuring twilight purple vistas, vibrant neon pink highways, and warm amber accents',
     swatch: ['#2a1046', '#13072a', '#ff6ad5'],
     dark: true,
     paint: {
@@ -250,8 +250,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'pastel',
-    name: 'Pastel',
-    note: 'Soft pink land, mint water and lilac roads',
+    name: 'Muted Pastel',
+    note: 'Gentle modern editorial aesthetic with soft blush landmasses, cool mint waterways, and understated lilac accents',
     swatch: ['#fbeff2', '#cdeee8', '#c5b3e6'],
     paint: {
       land: '#fbeff2',
@@ -273,8 +273,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'desert',
-    name: 'Desert',
-    note: 'Sand and terracotta with turquoise water',
+    name: 'Mojave Terracotta',
+    note: 'Sun-drenched arid palette featuring warm sand, earthen terracotta terrain, and striking turquoise riverbeds',
     swatch: ['#ecd3a5', '#3fb3c4', '#a6512a'],
     paint: {
       land: '#ecd3a5',
@@ -298,8 +298,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'arctic',
-    name: 'Arctic',
-    note: 'Ice white and steel blue, crisp and cold',
+    name: 'Glacial Tundra',
+    note: 'Crisp polar cartography with glacial whites, frosty crystalline blues, and sharp high-latitude contrast',
     swatch: ['#f4f8fb', '#b9d4e6', '#5d7a93'],
     paint: {
       land: '#f4f8fb',
@@ -324,8 +324,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'forest',
-    name: 'Ranger',
-    note: 'Deep forest green with cream roads, like a park map',
+    name: 'Evergreen Wilderness',
+    note: 'Lush alpine nature reserve styling with deep emerald forestry, topographic wood textures, and warm pathing',
     swatch: ['#2f4a33', '#1f3a44', '#e9dfc4'],
     dark: true,
     paint: {
@@ -351,8 +351,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'autumn',
-    name: 'Autumn',
-    note: 'Ochre fields, rust woods and burgundy roads',
+    name: 'Autumn Highlands',
+    note: 'Vibrant seasonal foliage palette boasting warm ochre meadows, russet woodlands, and rich burgundy roads',
     swatch: ['#f3dfc0', '#9fb7b0', '#8e2c1f'],
     paint: {
       land: '#f3dfc0',
@@ -374,8 +374,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'topo',
-    name: 'Swiss Topo',
-    note: 'Classic topographic map: blue water, green woods, strong relief',
+    name: 'Alpine Relief',
+    note: 'Precision alpine cartography with crisp relief shading, emerald mountain forests, and glacial blue lakes',
     swatch: ['#fbfaf5', '#a8d4f0', '#e8742f'],
     paint: {
       land: '#fbfaf5',
@@ -401,8 +401,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'roadatlas',
-    name: 'Road Atlas',
-    note: 'A 1970s road atlas: mustard land and orange highways',
+    name: 'Vintage Highway Atlas',
+    note: 'Classic mid-century continental road guide with mustard land, bold interstate ribbons, and vintage navigation typography',
     swatch: ['#f6e8b8', '#8fc1d6', '#d2572a'],
     paint: {
       land: '#f6e8b8',
@@ -426,8 +426,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'field',
-    name: 'Field Map',
-    note: 'Olive and khaki with stencil-like capitals',
+    name: 'Tactical Field',
+    note: 'Utilitarian field survey cartography with olive drab terrain, khaki topography, and stencil-style typographic clarity',
     swatch: ['#c9c19a', '#7f9a8f', '#4a3f24'],
     paint: {
       land: '#c9c19a',
@@ -453,8 +453,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'military',
-    name: 'Military',
-    note: 'A 1930s army map: aged paper, olive woods, grey-blue water, inked roads and red-brown relief',
+    name: 'Surveyor Ordnance',
+    note: 'Survey department ordnance style with aged vellum paper, olive contours, muted slate waters, and inked routes',
     swatch: ['#ebe0bd', '#a3bfc6', '#2a2620'],
     paint: {
       land: '#ebe0bd',
@@ -484,8 +484,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'mars',
-    name: 'Red Planet',
-    note: 'Rust-red land and dark seas, like a map of Mars',
+    name: 'Crimson Exoplanet',
+    note: 'Dramatic Martian planetary topography with oxidized red regolith, dark basalt plains, and cosmic contrast',
     swatch: ['#7a2e1c', '#2a0f0a', '#f2b38a'],
     dark: true,
     paint: {
@@ -511,8 +511,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'ocean',
-    name: 'Deep Ocean',
-    note: 'Navy sea and pale coasts, for crossings',
+    name: 'Abyssal Marine',
+    note: 'Deep sea bathymetric exploration palette with midnight ocean depths, luminous coastlines, and streamlined maritime routes',
     swatch: ['#2f5d63', '#0a2a43', '#bfe6e6'],
     dark: true,
     paint: {
@@ -537,8 +537,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'popart',
-    name: 'Pop Art',
-    note: 'Bold yellow, cyan and pink with black outlines',
+    name: 'Graphic Pop',
+    note: 'Mid-century graphic print aesthetic with punchy primary accents, bold screen-print fills, and crisp dark borders',
     swatch: ['#ffe14d', '#36c5f0', '#ff3d8b'],
     paint: {
       land: '#ffe14d',
@@ -565,8 +565,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'chalk',
-    name: 'Chalkboard',
-    note: 'Soft chalk lines on a green board',
+    name: 'Slate Chalkboard',
+    note: 'Hand-sketched academic chalkboard aesthetic featuring soft dusty chalk lines across a deep slate-green board',
     swatch: ['#2e3b33', '#25302a', '#e8efe6'],
     dark: true,
     paint: {
@@ -592,8 +592,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'newsprint',
-    name: 'Newsprint',
-    note: 'Black ink on grey paper',
+    name: 'Editorial Newsprint',
+    note: 'Classic newspaper rotogravure print style with clean grayscale halftone values and sharp editorial legibility',
     swatch: ['#e9e6df', '#cfcac0', '#2a2a2a'],
     paint: {
       land: '#e9e6df',
@@ -618,8 +618,8 @@ export const EXTRA_THEMES: ExtraThemeDef[] = [
   },
   {
     id: 'golden',
-    name: 'Golden Hour',
-    note: 'Peach land and lavender water in warm evening light',
+    name: 'Sunset Horizon',
+    note: 'Warm low-angle sunset glow casting soft peach radiance across landmasses with calming lavender waterways',
     swatch: ['#fbe3c6', '#b9b4e0', '#e07a3f'],
     paint: {
       land: '#fbe3c6',
@@ -1457,9 +1457,9 @@ export interface BuildMapStyleOptions {
 }
 
 /**
- * Exact port of `qr()` from mapanimator.baldinger.se:
- * Fetches the base OpenFreeMap vector style, rewrites all layers for the selected theme,
- * applies language/region overrides, and injects AWS Terrarium hillshading + 3D terrain.
+ * Assembles a complete MapLibre GL vector style specification:
+ * Fetches the base vector style, rewrites all layers for the selected theme,
+ * applies language/region overrides, and injects AWS Terrarium hillshading + terrain relief.
  */
 export async function buildMapStyle({
   mapStyle,
