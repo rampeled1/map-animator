@@ -67,9 +67,10 @@ export const HomePage: React.FC<HomePageProps> = ({
       <header className="site-header">
         <div className="site-bar wide">
           <a className="brand" href="/" onClick={(e) => e.preventDefault()}>
-            <span className="baldinger" role="img" aria-label="Baldinger">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2.4 133.4 42.3" fill="currentColor">
-                <path d="M12 3L2 21h20L12 3z" />
+            <span className="brand-logo" role="img" aria-label="Map Animator">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10" />
+                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor" fillOpacity="0.2" />
               </svg>
             </span>
             <span className="brand-name">Map Animator</span>
@@ -87,16 +88,16 @@ export const HomePage: React.FC<HomePageProps> = ({
             </a>
             <a href="#about">About</a>
             <span className="nav-tutorial">
-              <a href="https://youtu.be/7UxEJsWk7cc" target="_blank" rel="noopener noreferrer">
+              <a href="https://www.youtube.com/@JustDoIt-Ver2.0" target="_blank" rel="noopener noreferrer">
                 <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" className="nav-tutorial-icon">
                   <path d="M7 4.5v15l12.5-7.5z" fill="currentColor" />
                 </svg>
-                <span className="nav-tutorial-text"> Tutorial</span>
+                <span className="nav-tutorial-text"> YouTube</span>
               </a>
             </span>
-            <a className="nav-donate" href="https://www.paypal.com/donate/?hosted_button_id=4Z34EYQP2T548" target="_blank" rel="noopener noreferrer">
+            <a className="nav-donate" href="https://paypal.me/wiselink" target="_blank" rel="noopener noreferrer">
               <span aria-hidden="true">❤️</span>
-              <span className="nav-donate-text"> Donate</span>
+              <span className="nav-donate-text"> Support Map Animator</span>
             </a>
           </nav>
         </div>
@@ -168,8 +169,8 @@ export const HomePage: React.FC<HomePageProps> = ({
               <div className="demo-stage shown">
                 <video
                   className="demo-video"
-                  src="https://mapanimator.baldinger.se/assets/demo-ComxO6Fi.mp4"
-                  poster="https://mapanimator.baldinger.se/assets/demo-poster-D6u-3mkb.jpg"
+                  src="/assets/demo.mp4"
+                  poster="/assets/demo-poster.jpg"
                   loop
                   playsInline
                   autoPlay
@@ -274,39 +275,31 @@ export const HomePage: React.FC<HomePageProps> = ({
 
           <section className="maker-strip">
             <p>
-              <b>Made by Robert Baldinger,</b> who makes long-form adventure motorcycle films from rugged corners of the world. Watch them on YouTube, and get the newsletter for what's next.
+              <b>Map Animator:</b> 3D animated map videos for travel, GPS routes, and adventure journeys. Watch demonstrations on YouTube.
             </p>
             <div className="maker-links">
               <a
                 className="btn"
-                href="https://www.youtube.com/@rbaldinger?sub_confirmation=1"
+                href="https://www.youtube.com/@JustDoIt-Ver2.0"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Watch the films
-              </a>
-              <a
-                className="btn"
-                href="https://baldinger.se/#newsletter"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Newsletter
+                Watch on YouTube
               </a>
             </div>
           </section>
 
           <section className="donate-strip">
             <p>
-              <b>Map Animator is free, with no ads and no account.</b> If it saved you some time, a small donation helps keep it that way.
+              <b>Map Animator is free, with no ads and no account.</b> If it saved you some time, voluntary support helps keep development active.
             </p>
             <a
               className="btn donate-btn"
-              href="https://www.paypal.com/donate/?hosted_button_id=4Z34EYQP2T548"
+              href="https://paypal.me/wiselink"
               target="_blank"
               rel="noopener noreferrer"
             >
-              ❤️ Donate
+              ❤️ Support Map Animator
             </a>
           </section>
         </div>
@@ -333,7 +326,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             <a href="#terms">Terms of use</a>
           </nav>
           <p className="footer-credit">
-            © 2026 Baldinger Works AB. All rights reserved. · Maps © OpenStreetMap contributors · OpenMapTiles · OpenFreeMap
+            © 2026 Map Animator. All rights reserved. · Maps © OpenStreetMap contributors · OpenMapTiles · OpenFreeMap
           </p>
         </div>
       </footer>
