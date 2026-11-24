@@ -68,10 +68,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         <div className="site-bar wide">
           <a className="brand" href="/" onClick={(e) => e.preventDefault()}>
             <span className="brand-logo" role="img" aria-label="Map Animator">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="10" />
-                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor" fillOpacity="0.2" />
-              </svg>
+              <img src="/assets/logo-icon.svg" alt="Map Animator" className="w-[26px] h-[26px] object-contain rounded-full" />
             </span>
             <span className="brand-name">Map Animator</span>
           </a>

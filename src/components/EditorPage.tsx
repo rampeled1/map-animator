@@ -4103,9 +4103,11 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             >
               <div className="flex items-center justify-between pb-3 border-b border-[var(--border)]">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-orange-500/10 border border-orange-500/30 flex items-center justify-center text-xl">
-                    🧭
-                  </div>
+                  <img
+                    src="/assets/logo-icon.svg"
+                    alt="Map Animator"
+                    className="w-10 h-10 rounded-full object-contain shrink-0 shadow-sm"
+                  />
                   <div>
                     <h2 className="text-lg font-bold">Map Animator</h2>
                     <p className="text-xs text-[var(--muted)]">Version 1.2.0</p>
@@ -4121,6 +4123,16 @@ export const EditorPage: React.FC<EditorPageProps> = ({
               </div>
 
               <div className="space-y-4 text-xs leading-relaxed text-[var(--muted)]">
+                <div className="flex flex-col items-center justify-center p-3 rounded-xl bg-[var(--panel-2)] border border-[var(--border)] text-center">
+                  <img
+                    src="/assets/logo-full.svg"
+                    alt="Map Animator by JUSTDOIT"
+                    className="w-32 h-32 object-contain drop-shadow-md mb-2"
+                  />
+                  <p className="text-xs font-semibold text-[var(--text)]">Map Animator</p>
+                  <p className="text-[11px] text-[var(--muted)]">By JUSTDOIT</p>
+                </div>
+
                 <p className="text-sm font-medium text-[var(--text)]">
                   3D Animated Travel &amp; Route Video Creator
                 </p>

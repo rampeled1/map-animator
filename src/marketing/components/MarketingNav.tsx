@@ -36,19 +36,8 @@ export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) =
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         >
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#182336] to-[#111927] border border-[var(--color-border-subtle)] flex items-center justify-center text-[var(--color-brand-primary)] group-hover:border-[var(--color-brand-primary)] group-hover:shadow-[0_0_12px_rgba(20,184,166,0.3)] transition-all">
-            <svg
-              className="w-5 h-5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor" fillOpacity="0.2" />
-            </svg>
+          <div className="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center group-hover:shadow-[0_0_12px_rgba(20,184,166,0.3)] transition-all shrink-0">
+            <img src="/assets/logo-icon.svg" alt="Map Animator logo" className="w-9 h-9 object-contain" />
           </div>
           <span className="display-font text-lg font-bold tracking-tight text-[var(--color-text-primary)]">
             {content.brand.name}

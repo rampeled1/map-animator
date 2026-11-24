@@ -17,11 +17,8 @@ export const MarketingFooter: React.FC = () => {
         <div className="flex flex-col md:flex-row items-center justify-between gap-6 pb-8 border-b border-white/5">
           {/* Brand */}
           <div className="flex items-center gap-3">
-            <div className="w-7 h-7 rounded-lg bg-[#182336] border border-white/10 flex items-center justify-center text-[#14B8A6]">
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="10" />
-                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor" fillOpacity="0.2" />
-              </svg>
+            <div className="w-7 h-7 rounded-lg overflow-hidden flex items-center justify-center shrink-0">
+              <img src="/assets/logo-icon.svg" alt="Map Animator logo" className="w-7 h-7 object-contain" />
             </div>
             <span className="display-font text-base font-bold text-white tracking-tight">
               {content.brand.name}
