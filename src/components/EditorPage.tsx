@@ -77,7 +77,7 @@ import { loadTitleFontsConfig } from '../utils/titleFonts';
 import { useAppConfig } from '../config/appConfig';
 import { getAppAccessState } from '../services/appAccessService';
 import { useAppAccessState } from '../services/useAppAccessState';
-import { useAppCoreState } from '../services/appCoreSession';
+import { recordCompletedVideoExport, useAppCoreState } from '../services/appCoreSession';
 import { notifyDesktopExportActive } from '../platform/platformAdapter';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
@@ -2432,6 +2432,14 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             exportErrorNotifIdRef.current = null;
           }
           notify.success('Video exported successfully.');
+          void recordCompletedVideoExport({
+            idempotencyKey: `export:${project.id}:${sessionId}`,
+            metadata: {
+              aspectRatio: cfg.aspectRatio,
+              size: cfg.size,
+              fps: cfg.fps,
+            },
+          });
         },
         onCancel: () => {
           if (exportSessionIdRef.current !== sessionId) return;

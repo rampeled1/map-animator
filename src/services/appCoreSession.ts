@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { projectStorage } from '../utils/indexedDbStorage.ts';
 import {
+  APPCORE_PRODUCT_ID,
+  APPCORE_VIDEO_METRIC_KEY,
   AppCoreApiError,
   AppCoreClient,
   resolveAppCoreApiUrl,
@@ -9,6 +11,7 @@ import {
   type AuthTokenResponse,
   type EntitlementTokenClaims,
   type PublicKeyRegistryEntry,
+  type UsageStatusResponse,
 } from './appCoreClient.ts';
 
 export const APPCORE_TERMS_VERSION = '2026-12-01';
@@ -19,6 +22,26 @@ const KEY_INSTALLATION_TOKEN = 'appcore_installation_token';
 const KEY_REFRESH_TOKEN = 'appcore_refresh_token';
 const KEY_ENTITLEMENT_TOKEN = 'appcore_entitlement_token';
 const KEY_ENTITLEMENT_KEYS = 'appcore_entitlement_keys';
+const KEY_PENDING_USAGE = 'appcore_pending_usage_events';
+const KEY_USAGE_CONFLICTS = 'appcore_usage_conflicts';
+
+export interface PendingUsageEvent {
+  customer_id: string;
+  product_id: string;
+  metric_key: string;
+  quantity: number;
+  idempotency_key: string;
+  metadata?: Record<string, unknown>;
+  created_at: number;
+}
+
+export interface UsageConflictDiagnostic {
+  customer_id: string;
+  idempotency_key: string;
+  metric_key: string;
+  message: string;
+  occurred_at: number;
+}
 
 export interface AppCoreState {
   configured: boolean;
@@ -26,6 +49,8 @@ export interface AppCoreState {
   installationId: string | null;
   customer: AppCoreCustomer | null;
   entitlement: EntitlementTokenClaims | null;
+  usageStatus: UsageStatusResponse | null;
+  usageConflictWarning: string | null;
   offline: boolean;
   error: string | null;
 }
@@ -34,6 +59,9 @@ let accessTokenMemory: string | null = null;
 let clientInstance: AppCoreClient | null = null;
 let initInFlight: Promise<AppCoreState> | null = null;
 let ensureInstallInFlight: Promise<{ installationId: string; installationToken: string }> | null = null;
+let flushInFlight: Promise<void> | null = null;
+let flushPendingAgain = false;
+let onlineListenerRegistered = false;
 
 let currentState: AppCoreState = {
   configured: false,
@@ -41,6 +69,8 @@ let currentState: AppCoreState = {
   installationId: null,
   customer: null,
   entitlement: null,
+  usageStatus: null,
+  usageConflictWarning: null,
   offline: false,
   error: null,
 };
@@ -79,16 +109,45 @@ export function resetAppCoreSessionForTesting(clientOverride: AppCoreClient | nu
   clientInstance = clientOverride;
   initInFlight = null;
   ensureInstallInFlight = null;
+  flushInFlight = null;
+  flushPendingAgain = false;
   currentState = {
     configured: Boolean(clientOverride),
     initialized: false,
     installationId: null,
     customer: null,
     entitlement: null,
+    usageStatus: null,
+    usageConflictWarning: null,
     offline: false,
     error: null,
   };
   notifyListeners();
+}
+
+function registerOnlineListener(): void {
+  if (onlineListenerRegistered || typeof window === 'undefined') return;
+  onlineListenerRegistered = true;
+  window.addEventListener('online', () => {
+    void flushPendingUsageEvents();
+  });
+}
+
+async function readPendingQueue(): Promise<PendingUsageEvent[]> {
+  const raw = await projectStorage.getDeviceValue<PendingUsageEvent[]>(KEY_PENDING_USAGE);
+  return Array.isArray(raw) ? raw : [];
+}
+
+async function writePendingQueue(queue: PendingUsageEvent[]): Promise<void> {
+  await projectStorage.setDeviceValue(KEY_PENDING_USAGE, queue);
+}
+
+async function recordConflictDiagnostic(entry: UsageConflictDiagnostic): Promise<void> {
+  const existing = (await projectStorage.getDeviceValue<UsageConflictDiagnostic[]>(KEY_USAGE_CONFLICTS)) ?? [];
+  const next = [...existing.slice(-19), entry];
+  await projectStorage.setDeviceValue(KEY_USAGE_CONFLICTS, next);
+  console.error('AppCore usage idempotency conflict:', entry);
+  setState({ usageConflictWarning: entry.message });
 }
 
 function ensureInstallation(client: AppCoreClient): Promise<{
@@ -136,7 +195,7 @@ async function rotateAccessToken(client: AppCoreClient): Promise<string | null> 
     if (err instanceof AppCoreApiError && (err.status === 401 || err.status === 403)) {
       accessTokenMemory = null;
       await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, null);
-      setState({ customer: null });
+      setState({ customer: null, usageStatus: null });
       return null;
     }
     throw err;
@@ -160,6 +219,157 @@ async function withAccessTokenRefresh<T>(
     }
     throw err;
   }
+}
+
+export async function refreshUsageStatus(): Promise<UsageStatusResponse | null> {
+  const client = getAppCoreClient();
+  if (!client || !currentState.customer) return null;
+
+  const installationToken = await projectStorage.getDeviceValue<string>(KEY_INSTALLATION_TOKEN);
+  try {
+    const status = await withAccessTokenRefresh(client, (token) =>
+      client.getUsageStatus(token, APPCORE_VIDEO_METRIC_KEY, installationToken),
+    );
+    if (status) {
+      setState({ usageStatus: status });
+    }
+    return status;
+  } catch {
+    return null;
+  }
+}
+
+export async function flushPendingUsageEvents(): Promise<void> {
+  if (flushInFlight) {
+    flushPendingAgain = true;
+    return flushInFlight;
+  }
+
+  flushInFlight = (async () => {
+    do {
+      flushPendingAgain = false;
+      const client = getAppCoreClient();
+      const customerId = currentState.customer?.id;
+      if (!client || !customerId) return;
+
+      const queue = await readPendingQueue();
+      const mine = queue.filter((ev) => ev.customer_id === customerId);
+      if (mine.length === 0) return;
+
+      const installationToken = await projectStorage.getDeviceValue<string>(KEY_INSTALLATION_TOKEN);
+
+      for (const ev of mine) {
+        if (currentState.customer?.id !== customerId) break;
+
+        try {
+          const res = await withAccessTokenRefresh(client, (token) =>
+            client.reportUsageEvent(
+              token,
+              {
+                metric_key: ev.metric_key,
+                idempotency_key: ev.idempotency_key,
+                quantity: ev.quantity,
+                metadata: ev.metadata,
+              },
+              installationToken,
+            ),
+          );
+
+          if (!res) break; // Unauthenticated / token cleared
+
+          const latestQueue = await readPendingQueue();
+          await writePendingQueue(
+            latestQueue.filter(
+              (item) =>
+                !(item.customer_id === ev.customer_id && item.idempotency_key === ev.idempotency_key),
+            ),
+          );
+          setState({ usageStatus: res, offline: false });
+        } catch (err) {
+          if (err instanceof AppCoreApiError) {
+            if (err.status === 403 && err.code === 'QUOTA_EXCEEDED') {
+              const latestQueue = await readPendingQueue();
+              await writePendingQueue(
+                latestQueue.filter(
+                  (item) =>
+                    !(
+                      item.customer_id === ev.customer_id &&
+                      item.idempotency_key === ev.idempotency_key
+                    ),
+                ),
+              );
+              await refreshUsageStatus();
+              continue;
+            }
+            if (err.status === 409 && err.code === 'IDEMPOTENCY_CONFLICT') {
+              const latestQueue = await readPendingQueue();
+              await writePendingQueue(
+                latestQueue.filter(
+                  (item) =>
+                    !(
+                      item.customer_id === ev.customer_id &&
+                      item.idempotency_key === ev.idempotency_key
+                    ),
+                ),
+              );
+              await recordConflictDiagnostic({
+                customer_id: ev.customer_id,
+                idempotency_key: ev.idempotency_key,
+                metric_key: ev.metric_key,
+                message: err.message,
+                occurred_at: Date.now(),
+              });
+              continue;
+            }
+            if (err.status >= 500) {
+              setState({ offline: true });
+              break; // Retain for retry
+            }
+            // Other 4xx errors: stop pass without discarding unexpectedly
+            break;
+          }
+          // Network error: retain event for retry
+          setState({ offline: true });
+          break;
+        }
+      }
+    } while (flushPendingAgain);
+  })().finally(() => {
+    flushInFlight = null;
+  });
+
+  return flushInFlight;
+}
+
+export async function recordCompletedVideoExport(input: {
+  idempotencyKey: string;
+  metadata?: Record<string, unknown>;
+}): Promise<void> {
+  const client = getAppCoreClient();
+  const customerId = currentState.customer?.id;
+  if (!client || !currentState.configured || !customerId) {
+    return;
+  }
+
+  const queue = await readPendingQueue();
+  const alreadyQueued = queue.some(
+    (item) => item.customer_id === customerId && item.idempotency_key === input.idempotencyKey,
+  );
+  if (!alreadyQueued) {
+    const entry: PendingUsageEvent = {
+      customer_id: customerId,
+      product_id: APPCORE_PRODUCT_ID,
+      metric_key: APPCORE_VIDEO_METRIC_KEY,
+      quantity: 1,
+      idempotency_key: input.idempotencyKey,
+      metadata: input.metadata,
+      created_at: Date.now(),
+    };
+    const nextQueue = [...queue, entry];
+    await writePendingQueue(nextQueue);
+  }
+
+  await flushPendingUsageEvents();
 }
 
 async function completeAuthSession(
@@ -194,6 +404,9 @@ async function completeAuthSession(
     offline: false,
     error: null,
   });
+
+  await flushPendingUsageEvents();
+  await refreshUsageStatus();
   return currentState;
 }
 
@@ -201,6 +414,8 @@ export function initializeAppCoreSession(): Promise<AppCoreState> {
   if (initInFlight) return initInFlight;
 
   initInFlight = (async () => {
+    registerOnlineListener();
+
     let client: AppCoreClient | null = null;
     try {
       client = getAppCoreClient();
@@ -258,6 +473,8 @@ export function initializeAppCoreSession(): Promise<AppCoreState> {
         });
         await projectStorage.setDeviceValue(KEY_ENTITLEMENT_TOKEN, entRes.entitlement_token);
         setState({ entitlement: claims, initialized: true, offline: false });
+        await flushPendingUsageEvents();
+        await refreshUsageStatus();
         return currentState;
       }
 
@@ -317,7 +534,8 @@ export async function signOutOfAppCore(): Promise<void> {
   accessTokenMemory = null;
   await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, null);
   await projectStorage.setDeviceValue(KEY_ENTITLEMENT_TOKEN, null);
-  setState({ customer: null, entitlement: null });
+  // Preserve pending usage queue across sign-out so queued events stay scoped to their customer_id.
+  setState({ customer: null, entitlement: null, usageStatus: null, usageConflictWarning: null });
 
   if (client && refreshToken) {
     await client.logout(refreshToken, accessToken).catch(() => {});

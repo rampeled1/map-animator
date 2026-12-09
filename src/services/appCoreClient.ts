@@ -1,4 +1,5 @@
 export const APPCORE_PRODUCT_ID = 'map-animator';
+export const APPCORE_VIDEO_METRIC_KEY = 'monthly_video_creations';
 export const ENTITLEMENT_CLOCK_SKEW_SECONDS = 300;
 export const FREE_ENTITLEMENT_MAX_TTL_SECONDS = 24 * 3600;
 export const PAID_ENTITLEMENT_MAX_TTL_SECONDS = 7 * 86400;
@@ -63,6 +64,23 @@ export interface EntitlementRefreshResponse {
   expires_at: number;
   offline_grace_seconds: number;
   server_time_utc: number;
+}
+
+export interface UsageStatusResponse {
+  product_id: string;
+  metric_key: string;
+  period_key: string;
+  unlimited: boolean;
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+  server_time_utc: number;
+}
+
+export interface UsageEventResponse extends UsageStatusResponse {
+  recorded: boolean;
+  idempotent_replay: boolean;
+  event_id: string;
 }
 
 export class AppCoreApiError extends Error {
@@ -378,6 +396,41 @@ export class AppCoreClient {
   refreshEntitlement(accessToken: string, installationToken: string): Promise<EntitlementRefreshResponse> {
     return this.request('POST', '/api/v1/entitlements/refresh', {
       body: { product_id: APPCORE_PRODUCT_ID },
+      accessToken,
+      installationToken,
+    });
+  }
+
+  getUsageStatus(
+    accessToken: string,
+    metricKey: string = APPCORE_VIDEO_METRIC_KEY,
+    installationToken?: string | null,
+  ): Promise<UsageStatusResponse> {
+    const params = new URLSearchParams({
+      product_id: APPCORE_PRODUCT_ID,
+      metric_key: metricKey,
+    });
+    return this.request('GET', `/api/v1/usage/status?${params.toString()}`, {
+      accessToken,
+      installationToken,
+    });
+  }
+
+  reportUsageEvent(
+    accessToken: string,
+    input: {
+      metric_key: string;
+      idempotency_key: string;
+      quantity: number;
+      metadata?: Record<string, unknown>;
+    },
+    installationToken?: string | null,
+  ): Promise<UsageEventResponse> {
+    return this.request('POST', '/api/v1/usage/events', {
+      body: {
+        product_id: APPCORE_PRODUCT_ID,
+        ...input,
+      },
       accessToken,
       installationToken,
     });

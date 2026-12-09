@@ -163,12 +163,36 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
                 <span className="text-[var(--text)] capitalize">{appCore.customer.status}</span>
               </div>
               {appCore.entitlement && (
+                <>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[var(--muted)]">Plan</span>
+                    <span className="text-[var(--text)] font-mono">{appCore.entitlement.plan_id}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[var(--muted)]">Token Valid Until</span>
+                    <span className="text-[var(--text)]">
+                      {new Date(appCore.entitlement.exp * 1000).toLocaleDateString()}
+                    </span>
+                  </div>
+                </>
+              )}
+              {appCore.usageStatus && (
                 <div className="flex justify-between gap-2">
-                  <span className="text-[var(--muted)]">Plan</span>
-                  <span className="text-[var(--text)] font-mono">{appCore.entitlement.plan_id}</span>
+                  <span className="text-[var(--muted)]">Monthly Video Exports</span>
+                  <span className="text-[var(--text)] font-medium" data-testid="account-usage-summary">
+                    {appCore.usageStatus.unlimited
+                      ? 'Unlimited'
+                      : `${appCore.usageStatus.used} / ${appCore.usageStatus.limit ?? 0}`}
+                  </span>
                 </div>
               )}
             </div>
+
+            {appCore.usageConflictWarning && (
+              <div className="text-xs text-amber-300 bg-amber-950/40 border border-amber-700/40 rounded px-3 py-2">
+                Usage sync notice: {appCore.usageConflictWarning}
+              </div>
+            )}
 
             {errorMsg && (
               <p className="text-xs text-red-400 leading-relaxed" role="alert">
