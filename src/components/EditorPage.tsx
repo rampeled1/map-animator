@@ -77,6 +77,7 @@ import { loadTitleFontsConfig } from '../utils/titleFonts';
 import { useAppConfig } from '../config/appConfig';
 import { getAppAccessState } from '../services/appAccessService';
 import { useAppAccessState } from '../services/useAppAccessState';
+import { useAppCoreState } from '../services/appCoreSession';
 import { notifyDesktopExportActive } from '../platform/platformAdapter';
 import { calculateTrackStats } from '../utils/gpxParser';
 import { exportProjectFile } from '../utils/projectStorage';
@@ -117,6 +118,7 @@ interface EditorPageProps {
     sceneIndex?: number
   ) => void;
   onShowExpirationModal?: () => void;
+  onOpenAccountModal?: () => void;
 }
 
 /** Visual preview swatch rendering land, water, road, and animated path for a map theme */
@@ -199,7 +201,9 @@ export const EditorPage: React.FC<EditorPageProps> = ({
   onBackToHome,
   onImportGPX,
   onShowExpirationModal,
+  onOpenAccountModal,
 }) => {
+  const appCore = useAppCoreState();
   const appConfig = useAppConfig();
   const accessState = useAppAccessState();
   const [currentStep, setCurrentStep] = useState<StepId>('route');
@@ -3219,6 +3223,17 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             >
               <HelpCircle className="w-3.5 h-3.5" />
             </button>
+
+            {appCore.configured && onOpenAccountModal && (
+              <button
+                type="button"
+                onClick={onOpenAccountModal}
+                data-testid="mobile-topbar-account-btn"
+                className="text-[11px] px-2 py-1 rounded-lg bg-[var(--panel-2)] border border-[var(--border)] text-[var(--text)] max-w-[96px] truncate min-h-[32px]"
+              >
+                {appCore.customer?.email || 'Sign In'}
+              </button>
+            )}
           </div>
         </header>
       ) : (
@@ -3321,6 +3336,18 @@ export const EditorPage: React.FC<EditorPageProps> = ({
             >
               ❤️ <span className="hidden lg:inline ml-1">Support</span>
             </button>
+
+            {appCore.configured && onOpenAccountModal && (
+              <button
+                type="button"
+                onClick={onOpenAccountModal}
+                data-testid="desktop-topbar-account-btn"
+                className="text-xs px-2.5 py-1.5 rounded border border-[var(--border)] hover:bg-[var(--panel-2)] text-[var(--text)] min-h-[34px] max-w-[140px] truncate transition-colors"
+                title={appCore.customer?.email || 'Sign In to AppCore'}
+              >
+                {appCore.customer?.email || 'Sign In'}
+              </button>
+            )}
           </div>
         </header>
       )}

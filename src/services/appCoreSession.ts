@@ -6,9 +6,13 @@ import {
   resolveAppCoreApiUrl,
   verifyEntitlementJwt,
   type AppCoreCustomer,
+  type AuthTokenResponse,
   type EntitlementTokenClaims,
   type PublicKeyRegistryEntry,
 } from './appCoreClient.ts';
+
+export const APPCORE_TERMS_VERSION = '2026-12-01';
+export const APPCORE_PRIVACY_POLICY_VERSION = '2026-12-01';
 
 const KEY_INSTALLATION_ID = 'appcore_installation_id';
 const KEY_INSTALLATION_TOKEN = 'appcore_installation_token';
@@ -70,6 +74,23 @@ export function getAppCoreClient(): AppCoreClient | null {
   return clientInstance;
 }
 
+export function resetAppCoreSessionForTesting(clientOverride: AppCoreClient | null = null): void {
+  accessTokenMemory = null;
+  clientInstance = clientOverride;
+  initInFlight = null;
+  ensureInstallInFlight = null;
+  currentState = {
+    configured: Boolean(clientOverride),
+    initialized: false,
+    installationId: null,
+    customer: null,
+    entitlement: null,
+    offline: false,
+    error: null,
+  };
+  notifyListeners();
+}
+
 function ensureInstallation(client: AppCoreClient): Promise<{
   installationId: string;
   installationToken: string;
@@ -112,7 +133,6 @@ async function rotateAccessToken(client: AppCoreClient): Promise<string | null> 
     setState({ customer: refreshedAuth.customer });
     return accessTokenMemory;
   } catch (err) {
-    // Only clear stored refresh token on explicit auth rejection; preserve on network/5xx errors.
     if (err instanceof AppCoreApiError && (err.status === 401 || err.status === 403)) {
       accessTokenMemory = null;
       await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, null);
@@ -140,6 +160,41 @@ async function withAccessTokenRefresh<T>(
     }
     throw err;
   }
+}
+
+async function completeAuthSession(
+  client: AppCoreClient,
+  auth: AuthTokenResponse,
+): Promise<AppCoreState> {
+  const deviceId = await projectStorage.getDeviceId();
+  const { installationId, installationToken } = await ensureInstallation(client);
+  await client.bindInstallation(auth.access_token, installationToken);
+
+  const [keysRes, entRes] = await Promise.all([
+    client.getEntitlementKeys(),
+    client.refreshEntitlement(auth.access_token, installationToken),
+  ]);
+  await projectStorage.setDeviceValue(KEY_ENTITLEMENT_KEYS, keysRes.keys);
+
+  const claims = await verifyEntitlementJwt(entRes.entitlement_token, keysRes.keys, {
+    expectedInstallationId: installationId,
+    expectedDeviceId: deviceId,
+  });
+
+  accessTokenMemory = auth.access_token;
+  await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, auth.refresh_token);
+  await projectStorage.setDeviceValue(KEY_ENTITLEMENT_TOKEN, entRes.entitlement_token);
+
+  setState({
+    configured: true,
+    initialized: true,
+    installationId,
+    customer: auth.customer,
+    entitlement: claims,
+    offline: false,
+    error: null,
+  });
+  return currentState;
 }
 
 export function initializeAppCoreSession(): Promise<AppCoreState> {
@@ -227,35 +282,31 @@ export async function signInToAppCore(email: string, password: string): Promise<
   }
 
   const auth = await client.login({ email, password });
-  accessTokenMemory = auth.access_token;
-  await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, auth.refresh_token);
+  return completeAuthSession(client, auth);
+}
 
-  const deviceId = await projectStorage.getDeviceId();
-  const { installationId, installationToken } = await ensureInstallation(client);
-  await client.bindInstallation(accessTokenMemory, installationToken);
+export async function registerWithAppCore(input: {
+  email: string;
+  password: string;
+  terms_version?: string;
+  privacy_policy_version?: string;
+  marketing_consent?: boolean;
+}): Promise<AppCoreState> {
+  const client = getAppCoreClient();
+  if (!client) {
+    throw new Error('AppCore API URL is not configured.');
+  }
 
-  const [keysRes, entRes] = await Promise.all([
-    client.getEntitlementKeys(),
-    client.refreshEntitlement(accessTokenMemory, installationToken),
-  ]);
-  await projectStorage.setDeviceValue(KEY_ENTITLEMENT_KEYS, keysRes.keys);
-
-  const claims = await verifyEntitlementJwt(entRes.entitlement_token, keysRes.keys, {
-    expectedInstallationId: installationId,
-    expectedDeviceId: deviceId,
+  const { installationToken } = await ensureInstallation(client);
+  const auth = await client.register({
+    email: input.email,
+    password: input.password,
+    terms_version: input.terms_version ?? APPCORE_TERMS_VERSION,
+    privacy_policy_version: input.privacy_policy_version ?? APPCORE_PRIVACY_POLICY_VERSION,
+    marketing_consent: input.marketing_consent,
+    installationToken,
   });
-  await projectStorage.setDeviceValue(KEY_ENTITLEMENT_TOKEN, entRes.entitlement_token);
-
-  setState({
-    configured: true,
-    initialized: true,
-    installationId,
-    customer: auth.customer,
-    entitlement: claims,
-    offline: false,
-    error: null,
-  });
-  return currentState;
+  return completeAuthSession(client, auth);
 }
 
 export async function signOutOfAppCore(): Promise<void> {

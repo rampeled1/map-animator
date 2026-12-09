@@ -20,6 +20,7 @@ interface MarketingPageProps {
   onImportProjectFile: (file: File) => void;
   onDeleteProject: (id: string) => void;
   onShowExpirationModal?: () => void;
+  onOpenAccountModal?: () => void;
 }
 
 export const MarketingPage: React.FC<MarketingPageProps> = ({
@@ -29,6 +30,7 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({
   onImportProjectFile,
   onDeleteProject,
   onShowExpirationModal,
+  onOpenAccountModal,
 }) => {
   useEffect(() => {
     void ensureWebsiteConfigLoaded();
@@ -54,7 +56,10 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({
 
   return (
     <div className="marketing-root marketing-grid-bg">
-      <MarketingNav onStartCreating={handleScrollToLaunchpad} />
+      <MarketingNav
+        onStartCreating={handleScrollToLaunchpad}
+        onOpenAccountModal={onOpenAccountModal}
+      />
 
       <main>
         <MarketingHero

@@ -7,6 +7,7 @@ import { projectStorage, createNewProject } from './utils/indexedDbStorage';
 import { loadAppConfig, useAppConfig } from './config/appConfig';
 import { getAppAccessState } from './services/appAccessService';
 import { ExpirationModal } from './components/ExpirationModal';
+import { AccountModal } from './components/AccountModal';
 import { ToastBanner } from './components/ToastBanner';
 import { notify } from './utils/notificationStore';
 import { applyImportedRouteTiming } from './utils/routeTiming';
@@ -17,6 +18,7 @@ export const App: React.FC = () => {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [isStorageInitialized, setIsStorageInitialized] = useState(false);
   const [expirationModalOpen, setExpirationModalOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
   const appConfig = useAppConfig();
 
   useEffect(() => {
@@ -272,11 +274,16 @@ export const App: React.FC = () => {
           onBackToHome={handleBackToHome}
           onImportGPX={handleImportGPX}
           onShowExpirationModal={() => setExpirationModalOpen(true)}
+          onOpenAccountModal={() => setAccountModalOpen(true)}
         />
         <ExpirationModal
           isOpen={expirationModalOpen}
           updateUrl={appConfig?.updateUrl}
           onClose={() => setExpirationModalOpen(false)}
+        />
+        <AccountModal
+          isOpen={accountModalOpen}
+          onClose={() => setAccountModalOpen(false)}
         />
         <ToastBanner />
       </>
@@ -292,11 +299,16 @@ export const App: React.FC = () => {
         onDeleteProject={handleDeleteProject}
         onImportProjectFile={handleImportProjectFile}
         onShowExpirationModal={() => setExpirationModalOpen(true)}
+        onOpenAccountModal={() => setAccountModalOpen(true)}
       />
       <ExpirationModal
         isOpen={expirationModalOpen}
         updateUrl={appConfig?.updateUrl}
         onClose={() => setExpirationModalOpen(false)}
+      />
+      <AccountModal
+        isOpen={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
       />
       <ToastBanner />
     </>

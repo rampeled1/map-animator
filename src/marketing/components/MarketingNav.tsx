@@ -1,13 +1,19 @@
 import React, { useState } from 'react';
 import { useWebsiteConfig } from '../content';
+import { useAppCoreState } from '../../services/appCoreSession';
 
 interface MarketingNavProps {
   onStartCreating: () => void;
+  onOpenAccountModal?: () => void;
 }
 
-export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) => {
+export const MarketingNav: React.FC<MarketingNavProps> = ({
+  onStartCreating,
+  onOpenAccountModal,
+}) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const content = useWebsiteConfig();
+  const appCore = useAppCoreState();
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
     e.preventDefault();
@@ -59,7 +65,17 @@ export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) =
         </nav>
 
         {/* Desktop CTA Action */}
-        <div className="hidden md:flex items-center gap-4">
+        <div className="hidden md:flex items-center gap-3">
+          {appCore.configured && onOpenAccountModal && (
+            <button
+              type="button"
+              onClick={onOpenAccountModal}
+              data-testid="nav-account-btn"
+              className="text-sm font-medium text-[var(--color-text-secondary)] hover:text-white px-3 py-2 rounded-lg border border-[var(--color-border-subtle)] hover:bg-[var(--color-surface-elevated)] transition-colors max-w-[160px] truncate"
+            >
+              {appCore.customer?.email || 'Sign In'}
+            </button>
+          )}
           <button
             type="button"
             onClick={onStartCreating}
@@ -104,7 +120,19 @@ export const MarketingNav: React.FC<MarketingNavProps> = ({ onStartCreating }) =
               </a>
             ))}
           </div>
-          <div className="pt-2">
+          <div className="pt-2 space-y-2">
+            {appCore.configured && onOpenAccountModal && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenAccountModal();
+                }}
+                className="w-full text-center text-sm font-medium text-[var(--color-text-secondary)] hover:text-white py-2.5 rounded-lg border border-[var(--color-border-subtle)] hover:bg-[var(--color-surface-elevated)] transition-colors truncate px-3"
+              >
+                {appCore.customer?.email || 'Sign In'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
