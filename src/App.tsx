@@ -10,6 +10,7 @@ import { ExpirationModal } from './components/ExpirationModal';
 import { ToastBanner } from './components/ToastBanner';
 import { notify } from './utils/notificationStore';
 import { applyImportedRouteTiming } from './utils/routeTiming';
+import { initializeAppCoreSession } from './services/appCoreSession';
 
 export const App: React.FC = () => {
   const [projects, setProjects] = useState<MapProject[]>([]);
@@ -36,6 +37,7 @@ export const App: React.FC = () => {
       .initialize()
       .then(async () => {
         setIsStorageInitialized(true);
+        void initializeAppCoreSession();
         const list = await projectStorage.listProjects();
         const loaded: MapProject[] = [];
         for (const item of list) {

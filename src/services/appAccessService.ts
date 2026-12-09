@@ -1,3 +1,5 @@
+import type { EntitlementTokenClaims } from './appCoreClient.ts';
+
 export const APP_EXPIRATION_DATE_ISO = '2027-03-28T00:00:00.000Z';
 export const APP_EXPIRATION_TIMESTAMP_MS = Date.parse(APP_EXPIRATION_DATE_ISO);
 
@@ -10,16 +12,18 @@ export interface AppAccessState {
   canExportVideo: boolean;
   canCreateRoute: boolean;
   updateUrl?: string;
+  entitlement?: EntitlementTokenClaims | null;
 }
 
 /**
  * Pure evaluation of application access state at a given UTC timestamp.
- * Designed so a future licensing mechanism can replace this decision
- * without modifying feature modules.
+ * Preserves existing expiration logic; entitlement is attached read-only
+ * until licensing enforcement is explicitly activated.
  */
 export function evaluateAppAccess(
   nowMs: number,
-  updateUrl?: string
+  updateUrl?: string,
+  entitlement?: EntitlementTokenClaims | null
 ): AppAccessState {
   const isExpired =
     Number.isFinite(nowMs) && nowMs >= APP_EXPIRATION_TIMESTAMP_MS;
@@ -30,12 +34,16 @@ export function evaluateAppAccess(
     canExportVideo: !isExpired,
     canCreateRoute: !isExpired,
     ...(updateUrl ? { updateUrl } : {}),
+    ...(entitlement !== undefined ? { entitlement } : {}),
   };
 }
 
 /**
  * Production access-state accessor using Date.now() exclusively.
  */
-export function getAppAccessState(updateUrl?: string): AppAccessState {
-  return evaluateAppAccess(Date.now(), updateUrl);
+export function getAppAccessState(
+  updateUrl?: string,
+  entitlement?: EntitlementTokenClaims | null
+): AppAccessState {
+  return evaluateAppAccess(Date.now(), updateUrl, entitlement);
 }

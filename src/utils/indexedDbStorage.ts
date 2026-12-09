@@ -371,6 +371,21 @@ export class IndexedDBProjectStorage implements IProjectStorage {
     await db.put('deviceInfo', { key: `homeView_${projectId}`, view });
   }
 
+  async getDeviceValue<T>(key: string): Promise<T | null> {
+    const db = await this.getDB();
+    const record = await db.get('deviceInfo', key);
+    return record && 'value' in record ? (record.value as T) : null;
+  }
+
+  async setDeviceValue<T>(key: string, value: T | null): Promise<void> {
+    const db = await this.getDB();
+    if (value === null) {
+      await db.delete('deviceInfo', key);
+      return;
+    }
+    await db.put('deviceInfo', { key, value });
+  }
+
   async exportProjectFile(id: string): Promise<Blob> {
     const db = await this.getDB();
     const project = await this.loadProject(id);
