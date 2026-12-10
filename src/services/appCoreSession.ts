@@ -17,13 +17,21 @@ import {
 export const APPCORE_TERMS_VERSION = '2026-12-01';
 export const APPCORE_PRIVACY_POLICY_VERSION = '2026-12-01';
 
-const KEY_INSTALLATION_ID = 'appcore_installation_id';
-const KEY_INSTALLATION_TOKEN = 'appcore_installation_token';
+const KEY_LEGACY_INSTALLATION_ID = 'appcore_installation_id';
+const KEY_LEGACY_INSTALLATION_TOKEN = 'appcore_installation_token';
+const KEY_INSTALLATIONS_BY_CUSTOMER = 'appcore_installations_by_customer';
+const KEY_UNBOUND_INSTALLATION = 'appcore_unbound_installation';
 const KEY_REFRESH_TOKEN = 'appcore_refresh_token';
+const KEY_CUSTOMER_PROFILE = 'appcore_customer_profile';
 const KEY_ENTITLEMENT_TOKEN = 'appcore_entitlement_token';
 const KEY_ENTITLEMENT_KEYS = 'appcore_entitlement_keys';
 const KEY_PENDING_USAGE = 'appcore_pending_usage_events';
 const KEY_USAGE_CONFLICTS = 'appcore_usage_conflicts';
+
+export interface StoredInstallation {
+  installationId: string;
+  installationToken: string;
+}
 
 export interface PendingUsageEvent {
   customer_id: string;
@@ -58,7 +66,7 @@ export interface AppCoreState {
 let accessTokenMemory: string | null = null;
 let clientInstance: AppCoreClient | null = null;
 let initInFlight: Promise<AppCoreState> | null = null;
-let ensureInstallInFlight: Promise<{ installationId: string; installationToken: string }> | null = null;
+let ensureUnboundInFlight: Promise<StoredInstallation> | null = null;
 let flushInFlight: Promise<void> | null = null;
 let flushPendingAgain = false;
 let onlineListenerRegistered = false;
@@ -108,7 +116,7 @@ export function resetAppCoreSessionForTesting(clientOverride: AppCoreClient | nu
   accessTokenMemory = null;
   clientInstance = clientOverride;
   initInFlight = null;
-  ensureInstallInFlight = null;
+  ensureUnboundInFlight = null;
   flushInFlight = null;
   flushPendingAgain = false;
   currentState = {
@@ -150,17 +158,49 @@ async function recordConflictDiagnostic(entry: UsageConflictDiagnostic): Promise
   setState({ usageConflictWarning: entry.message });
 }
 
-function ensureInstallation(client: AppCoreClient): Promise<{
-  installationId: string;
-  installationToken: string;
-}> {
-  if (ensureInstallInFlight) return ensureInstallInFlight;
+async function readInstallationsByCustomer(): Promise<Record<string, StoredInstallation>> {
+  const raw = await projectStorage.getDeviceValue<Record<string, StoredInstallation>>(
+    KEY_INSTALLATIONS_BY_CUSTOMER,
+  );
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return raw;
+}
 
-  ensureInstallInFlight = (async () => {
-    const existingId = await projectStorage.getDeviceValue<string>(KEY_INSTALLATION_ID);
-    const existingToken = await projectStorage.getDeviceValue<string>(KEY_INSTALLATION_TOKEN);
-    if (existingId && existingToken) {
-      return { installationId: existingId, installationToken: existingToken };
+async function saveCustomerInstallation(
+  customerId: string,
+  inst: StoredInstallation,
+): Promise<void> {
+  const map = await readInstallationsByCustomer();
+  await projectStorage.setDeviceValue(KEY_INSTALLATIONS_BY_CUSTOMER, {
+    ...map,
+    [customerId]: inst,
+  });
+}
+
+async function clearLegacyInstallationKeys(): Promise<void> {
+  await projectStorage.setDeviceValue(KEY_LEGACY_INSTALLATION_ID, null);
+  await projectStorage.setDeviceValue(KEY_LEGACY_INSTALLATION_TOKEN, null);
+}
+
+async function getActiveInstallationToken(): Promise<string | null> {
+  const customerId = currentState.customer?.id;
+  if (customerId) {
+    const map = await readInstallationsByCustomer();
+    if (map[customerId]?.installationToken) {
+      return map[customerId]!.installationToken;
+    }
+  }
+  const unbound = await projectStorage.getDeviceValue<StoredInstallation>(KEY_UNBOUND_INSTALLATION);
+  return unbound?.installationToken ?? null;
+}
+
+function ensureUnboundInstallation(client: AppCoreClient): Promise<StoredInstallation> {
+  if (ensureUnboundInFlight) return ensureUnboundInFlight;
+
+  ensureUnboundInFlight = (async () => {
+    const existing = await projectStorage.getDeviceValue<StoredInstallation>(KEY_UNBOUND_INSTALLATION);
+    if (existing?.installationId && existing?.installationToken) {
+      return existing;
     }
 
     const deviceId = await projectStorage.getDeviceId();
@@ -168,17 +208,107 @@ function ensureInstallation(client: AppCoreClient): Promise<{
       client_type: 'web',
       platform: 'web',
       platform_device_id: deviceId,
-      accessToken: accessTokenMemory,
+      accessToken: null,
     });
 
-    await projectStorage.setDeviceValue(KEY_INSTALLATION_ID, reg.installation_id);
-    await projectStorage.setDeviceValue(KEY_INSTALLATION_TOKEN, reg.installation_token);
-    return { installationId: reg.installation_id, installationToken: reg.installation_token };
+    const created: StoredInstallation = {
+      installationId: reg.installation_id,
+      installationToken: reg.installation_token,
+    };
+    await projectStorage.setDeviceValue(KEY_UNBOUND_INSTALLATION, created);
+    return created;
   })().finally(() => {
-    ensureInstallInFlight = null;
+    ensureUnboundInFlight = null;
   });
 
-  return ensureInstallInFlight;
+  return ensureUnboundInFlight;
+}
+
+async function resolveCustomerInstallation(
+  client: AppCoreClient,
+  customerId: string,
+  accessToken: string,
+): Promise<StoredInstallation> {
+  // 1. Reuse existing installation already mapped to this customer
+  const byCustomer = await readInstallationsByCustomer();
+  const existingForCustomer = byCustomer[customerId];
+  if (existingForCustomer?.installationId && existingForCustomer?.installationToken) {
+    try {
+      await client.bindInstallation(accessToken, existingForCustomer.installationToken);
+      return existingForCustomer;
+    } catch (err) {
+      if (!(err instanceof AppCoreApiError && err.status === 409)) {
+        throw err;
+      }
+    }
+  }
+
+  // 2. Try promoting current unbound installation if AppCore confirms binding
+  const unbound = await projectStorage.getDeviceValue<StoredInstallation>(KEY_UNBOUND_INSTALLATION);
+  if (unbound?.installationId && unbound?.installationToken) {
+    try {
+      await client.bindInstallation(accessToken, unbound.installationToken);
+      await saveCustomerInstallation(customerId, unbound);
+      await projectStorage.setDeviceValue(KEY_UNBOUND_INSTALLATION, null);
+      return unbound;
+    } catch (err) {
+      if (err instanceof AppCoreApiError && err.status === 409) {
+        await projectStorage.setDeviceValue(KEY_UNBOUND_INSTALLATION, null);
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  // 3. Legacy global migration: NEVER assume ownership; verify via AppCore bindInstallation
+  const legacyId = await projectStorage.getDeviceValue<string>(KEY_LEGACY_INSTALLATION_ID);
+  const legacyToken = await projectStorage.getDeviceValue<string>(KEY_LEGACY_INSTALLATION_TOKEN);
+  if (legacyId && legacyToken) {
+    try {
+      await client.bindInstallation(accessToken, legacyToken);
+      const migrated: StoredInstallation = {
+        installationId: legacyId,
+        installationToken: legacyToken,
+      };
+      await saveCustomerInstallation(customerId, migrated);
+      await clearLegacyInstallationKeys();
+      return migrated;
+    } catch (err) {
+      if (err instanceof AppCoreApiError && err.status === 409) {
+        // Legacy installation belongs to another customer; do not assign it here.
+        await clearLegacyInstallationKeys();
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  // 4. Register a fresh bound installation for this customer
+  const deviceId = await projectStorage.getDeviceId();
+  const reg = await client.registerInstallation({
+    client_type: 'web',
+    platform: 'web',
+    platform_device_id: deviceId,
+    accessToken,
+  });
+  const created: StoredInstallation = {
+    installationId: reg.installation_id,
+    installationToken: reg.installation_token,
+  };
+  await saveCustomerInstallation(customerId, created);
+  return created;
+}
+
+function parseJwtSub(jwt: string): string | null {
+  const parts = jwt.split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((parts[1].length + 3) % 4);
+    const payload = JSON.parse(atob(b64)) as { sub?: unknown };
+    return typeof payload.sub === 'string' && payload.sub.trim() ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 
 async function rotateAccessToken(client: AppCoreClient): Promise<string | null> {
@@ -187,14 +317,31 @@ async function rotateAccessToken(client: AppCoreClient): Promise<string | null> 
 
   try {
     const refreshedAuth = await client.refresh(refreshToken);
+    const candidateCustomer =
+      refreshedAuth.customer ??
+      currentState.customer ??
+      (await projectStorage.getDeviceValue<AppCoreCustomer>(KEY_CUSTOMER_PROFILE));
+    const jwtSub = parseJwtSub(refreshedAuth.access_token);
+
+    // Fail safely if no customer profile is available or if cached profile mismatches the new token's subject.
+    if (!candidateCustomer?.id || (jwtSub && candidateCustomer.id !== jwtSub)) {
+      accessTokenMemory = null;
+      await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, null);
+      await projectStorage.setDeviceValue(KEY_CUSTOMER_PROFILE, null);
+      setState({ customer: null, usageStatus: null });
+      return null;
+    }
+
     accessTokenMemory = refreshedAuth.access_token;
     await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, refreshedAuth.refresh_token);
-    setState({ customer: refreshedAuth.customer });
+    await projectStorage.setDeviceValue(KEY_CUSTOMER_PROFILE, candidateCustomer);
+    setState({ customer: candidateCustomer });
     return accessTokenMemory;
   } catch (err) {
     if (err instanceof AppCoreApiError && (err.status === 401 || err.status === 403)) {
       accessTokenMemory = null;
       await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, null);
+      await projectStorage.setDeviceValue(KEY_CUSTOMER_PROFILE, null);
       setState({ customer: null, usageStatus: null });
       return null;
     }
@@ -225,7 +372,7 @@ export async function refreshUsageStatus(): Promise<UsageStatusResponse | null> 
   const client = getAppCoreClient();
   if (!client || !currentState.customer) return null;
 
-  const installationToken = await projectStorage.getDeviceValue<string>(KEY_INSTALLATION_TOKEN);
+  const installationToken = await getActiveInstallationToken();
   try {
     const status = await withAccessTokenRefresh(client, (token) =>
       client.getUsageStatus(token, APPCORE_VIDEO_METRIC_KEY, installationToken),
@@ -256,7 +403,7 @@ export async function flushPendingUsageEvents(): Promise<void> {
       const mine = queue.filter((ev) => ev.customer_id === customerId);
       if (mine.length === 0) return;
 
-      const installationToken = await projectStorage.getDeviceValue<string>(KEY_INSTALLATION_TOKEN);
+      const installationToken = await getActiveInstallationToken();
 
       for (const ev of mine) {
         if (currentState.customer?.id !== customerId) break;
@@ -275,7 +422,7 @@ export async function flushPendingUsageEvents(): Promise<void> {
             ),
           );
 
-          if (!res) break; // Unauthenticated / token cleared
+          if (!res) break;
 
           const latestQueue = await readPendingQueue();
           await writePendingQueue(
@@ -323,12 +470,10 @@ export async function flushPendingUsageEvents(): Promise<void> {
             }
             if (err.status >= 500) {
               setState({ offline: true });
-              break; // Retain for retry
+              break;
             }
-            // Other 4xx errors: stop pass without discarding unexpectedly
             break;
           }
-          // Network error: retain event for retry
           setState({ offline: true });
           break;
         }
@@ -377,8 +522,11 @@ async function completeAuthSession(
   auth: AuthTokenResponse,
 ): Promise<AppCoreState> {
   const deviceId = await projectStorage.getDeviceId();
-  const { installationId, installationToken } = await ensureInstallation(client);
-  await client.bindInstallation(auth.access_token, installationToken);
+  const { installationId, installationToken } = await resolveCustomerInstallation(
+    client,
+    auth.customer.id,
+    auth.access_token,
+  );
 
   const [keysRes, entRes] = await Promise.all([
     client.getEntitlementKeys(),
@@ -393,6 +541,7 @@ async function completeAuthSession(
 
   accessTokenMemory = auth.access_token;
   await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, auth.refresh_token);
+  await projectStorage.setDeviceValue(KEY_CUSTOMER_PROFILE, auth.customer);
   await projectStorage.setDeviceValue(KEY_ENTITLEMENT_TOKEN, entRes.entitlement_token);
 
   setState({
@@ -433,15 +582,13 @@ export function initializeAppCoreSession(): Promise<AppCoreState> {
     setState({ configured: true, error: null });
 
     const deviceId = await projectStorage.getDeviceId();
-    const cachedId = await projectStorage.getDeviceValue<string>(KEY_INSTALLATION_ID);
     const cachedToken = await projectStorage.getDeviceValue<string>(KEY_ENTITLEMENT_TOKEN);
     const cachedKeys = await projectStorage.getDeviceValue<PublicKeyRegistryEntry[]>(KEY_ENTITLEMENT_KEYS);
 
     let verifiedEntitlement: EntitlementTokenClaims | null = null;
-    if (cachedId && cachedToken && cachedKeys && cachedKeys.length > 0) {
+    if (cachedToken && cachedKeys && cachedKeys.length > 0) {
       try {
         verifiedEntitlement = await verifyEntitlementJwt(cachedToken, cachedKeys, {
-          expectedInstallationId: cachedId,
           expectedDeviceId: deviceId,
         });
       } catch {
@@ -450,35 +597,41 @@ export function initializeAppCoreSession(): Promise<AppCoreState> {
     }
 
     setState({
-      installationId: cachedId,
+      installationId: verifiedEntitlement?.installation_id ?? null,
       entitlement: verifiedEntitlement,
     });
 
     try {
-      const { installationId, installationToken } = await ensureInstallation(client);
-      setState({ installationId, offline: false });
-
       const keysRes = await client.getEntitlementKeys();
       await projectStorage.setDeviceValue(KEY_ENTITLEMENT_KEYS, keysRes.keys);
 
-      const entRes = await withAccessTokenRefresh(client, async (token) => {
-        await client.bindInstallation(token, installationToken);
-        return client.refreshEntitlement(token, installationToken);
+      const authResult = await withAccessTokenRefresh(client, async (token) => {
+        const customerId = currentState.customer?.id;
+        if (!customerId) return null;
+        const inst = await resolveCustomerInstallation(client!, customerId, token);
+        const entRes = await client!.refreshEntitlement(token, inst.installationToken);
+        return { inst, entRes };
       });
 
-      if (entRes) {
-        const claims = await verifyEntitlementJwt(entRes.entitlement_token, keysRes.keys, {
-          expectedInstallationId: installationId,
+      if (authResult) {
+        const claims = await verifyEntitlementJwt(authResult.entRes.entitlement_token, keysRes.keys, {
+          expectedInstallationId: authResult.inst.installationId,
           expectedDeviceId: deviceId,
         });
-        await projectStorage.setDeviceValue(KEY_ENTITLEMENT_TOKEN, entRes.entitlement_token);
-        setState({ entitlement: claims, initialized: true, offline: false });
+        await projectStorage.setDeviceValue(KEY_ENTITLEMENT_TOKEN, authResult.entRes.entitlement_token);
+        setState({
+          installationId: authResult.inst.installationId,
+          entitlement: claims,
+          initialized: true,
+          offline: false,
+        });
         await flushPendingUsageEvents();
         await refreshUsageStatus();
         return currentState;
       }
 
-      setState({ initialized: true, offline: false });
+      const unbound = await ensureUnboundInstallation(client);
+      setState({ installationId: unbound.installationId, initialized: true, offline: false });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'AppCore offline.';
       setState({ initialized: true, offline: true, error: msg });
@@ -514,14 +667,14 @@ export async function registerWithAppCore(input: {
     throw new Error('AppCore API URL is not configured.');
   }
 
-  const { installationToken } = await ensureInstallation(client);
+  const unbound = await projectStorage.getDeviceValue<StoredInstallation>(KEY_UNBOUND_INSTALLATION);
   const auth = await client.register({
     email: input.email,
     password: input.password,
     terms_version: input.terms_version ?? APPCORE_TERMS_VERSION,
     privacy_policy_version: input.privacy_policy_version ?? APPCORE_PRIVACY_POLICY_VERSION,
     marketing_consent: input.marketing_consent,
-    installationToken,
+    installationToken: unbound?.installationToken ?? null,
   });
   return completeAuthSession(client, auth);
 }
@@ -533,9 +686,16 @@ export async function signOutOfAppCore(): Promise<void> {
 
   accessTokenMemory = null;
   await projectStorage.setDeviceValue(KEY_REFRESH_TOKEN, null);
+  await projectStorage.setDeviceValue(KEY_CUSTOMER_PROFILE, null);
   await projectStorage.setDeviceValue(KEY_ENTITLEMENT_TOKEN, null);
-  // Preserve pending usage queue across sign-out so queued events stay scoped to their customer_id.
-  setState({ customer: null, entitlement: null, usageStatus: null, usageConflictWarning: null });
+  // Preserve appcore_installations_by_customer and appcore_pending_usage_events across sign-out.
+  setState({
+    installationId: null,
+    customer: null,
+    entitlement: null,
+    usageStatus: null,
+    usageConflictWarning: null,
+  });
 
   if (client && refreshToken) {
     await client.logout(refreshToken, accessToken).catch(() => {});

@@ -49,6 +49,13 @@ export interface AuthTokenResponse {
   expires_in: number;
 }
 
+export interface RefreshTokenResponse {
+  access_token: string;
+  refresh_token: string;
+  expires_in: number;
+  customer?: AppCoreCustomer;
+}
+
 export interface RegisterInstallationResponse {
   installation_id: string;
   installation_token: string;
@@ -376,7 +383,7 @@ export class AppCoreClient {
     });
   }
 
-  refresh(refreshToken: string): Promise<AuthTokenResponse> {
+  refresh(refreshToken: string): Promise<RefreshTokenResponse> {
     return this.request('POST', '/api/v1/auth/refresh', {
       body: { product_id: APPCORE_PRODUCT_ID, refresh_token: refreshToken },
     });
