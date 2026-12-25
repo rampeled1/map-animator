@@ -262,7 +262,7 @@ export const DEFAULT_WEBSITE_CONFIG: WebsiteConfig = {
     buttonText: 'Start Creating',
   },
   footer: {
-    copyright: '© 2026 Map Animator. All rights reserved.',
+    copyright: '© 2026 Map Animator by Vuqelio. All rights reserved.',
     attribution: 'Maps © OpenStreetMap contributors · OpenMapTiles · OpenFreeMap',
   },
 };

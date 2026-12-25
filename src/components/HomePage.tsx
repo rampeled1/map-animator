@@ -67,8 +67,8 @@ export const HomePage: React.FC<HomePageProps> = ({
       <header className="site-header">
         <div className="site-bar wide">
           <a className="brand" href="/" onClick={(e) => e.preventDefault()}>
-            <span className="brand-logo" role="img" aria-label="Map Animator">
-              <img src="/assets/logo-icon.svg" alt="Map Animator" className="w-[26px] h-[26px] object-contain rounded-full" />
+            <span className="brand-logo" role="img" aria-label="Map Animator by Vuqelio">
+              <img src="/brand/logos/map-animator-icon.svg" alt="Map Animator" className="w-[26px] h-[26px] object-contain rounded-full" />
             </span>
             <span className="brand-name">Map Animator</span>
           </a>
@@ -323,7 +323,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             <a href="#terms">Terms of use</a>
           </nav>
           <p className="footer-credit">
-            © 2026 Map Animator. All rights reserved. · Maps © OpenStreetMap contributors · OpenMapTiles · OpenFreeMap
+            © 2026 Map Animator by Vuqelio. All rights reserved. · Maps © OpenStreetMap contributors · OpenMapTiles · OpenFreeMap
           </p>
         </div>
       </footer>

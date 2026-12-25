@@ -18,7 +18,7 @@ export const MarketingFooter: React.FC = () => {
           {/* Brand */}
           <div className="flex items-center gap-3">
             <div className="w-7 h-7 rounded-lg overflow-hidden flex items-center justify-center shrink-0">
-              <img src="/assets/logo-icon.svg" alt="Map Animator logo" className="w-7 h-7 object-contain" />
+              <img src="/brand/logos/map-animator-icon.svg" alt="Map Animator logo" className="w-7 h-7 object-contain" />
             </div>
             <span className="display-font text-base font-bold text-white tracking-tight">
               {content.brand.name}

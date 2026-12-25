@@ -76,8 +76,8 @@ export const MarketingHero: React.FC<MarketingHeroProps> = ({
 
               <div className="flex items-center justify-end">
                 <img
-                  src="/assets/logo-full.svg"
-                  alt="Map Animator by JUSTDOIT"
+                  src="/brand/logos/map-animator-icon.svg"
+                  alt="Map Animator by Vuqelio"
                   className="h-7 w-7 sm:h-8 sm:w-8 object-contain rounded-full shadow-sm hover:scale-105 transition-transform"
                 />
               </div>

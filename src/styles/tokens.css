@@ -1,5 +1,40 @@
-/* Semantic Design Tokens for Map Animator */
+/* Semantic Design Tokens for Map Animator by Vuqelio */
 :root {
+  /* Provisional Brand Palette (extracted from approved medallion SVGs) */
+  /* Dark Teal Surfaces */
+  --brand-teal-950: #01090d;
+  --brand-teal-900: #010d12;
+  --brand-teal-850: #071a20;
+  --brand-teal-800: #03242b;
+  --brand-teal-700: #0a3440;
+  --brand-teal-600: #073b43;
+  --brand-teal-500: #0b4650;
+
+  /* Metallic Gold */
+  --brand-gold-100: #fff0a6;
+  --brand-gold-200: #ffdf83;
+  --brand-gold-300: #ffd36a;
+  --brand-gold-400: #ffc94f;
+  --brand-gold-500: #f6c45b;
+  --brand-gold-600: #f3b33e;
+  --brand-gold-700: #e88b1d;
+  --brand-gold-800: #d97812;
+  --brand-gold-900: #8d4309;
+
+  /* Warm Cream */
+  --brand-cream-50: #fff9df;
+  --brand-cream-100: #fff8dc;
+  --brand-cream-200: #f5dba7;
+  --brand-cream-300: #f4e5c1;
+  --brand-cream-400: #e5d9bd;
+  --brand-cream-500: #d9d4c3;
+  --brand-cream-600: #c8c4b7;
+
+  /* Orange Accents */
+  --brand-orange-300: #ffd15b;
+  --brand-orange-500: #ff970d;
+  --brand-orange-700: #c65305;
+
   /* Surfaces & Backgrounds */
   --color-surface-base: #0B111A;
   --color-surface-elevated: #111927;

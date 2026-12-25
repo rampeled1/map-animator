@@ -36,16 +36,16 @@ export const MarketingNav: React.FC<MarketingNavProps> = ({
         {/* Brand Logo */}
         <a
           href="/"
-          className="flex items-center gap-3 group text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-brand-primary)] rounded-lg py-1 px-2"
+          className="flex flex-row flex-nowrap items-center gap-3 shrink-0 text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-brand-primary)] rounded-lg py-1 px-2"
           onClick={(e) => {
             e.preventDefault();
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         >
-          <div className="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center group-hover:shadow-[0_0_12px_rgba(20,184,166,0.3)] transition-all shrink-0">
-            <img src="/assets/logo-icon.svg" alt="Map Animator logo" className="w-9 h-9 object-contain" />
+          <div className="w-9 h-9 rounded-xl overflow-hidden flex items-center justify-center hover:shadow-[0_0_12px_rgba(20,184,166,0.3)] transition-all shrink-0">
+            <img src="/brand/logos/map-animator-icon.svg" alt="Map Animator logo" className="w-9 h-9 object-contain" />
           </div>
-          <span className="display-font text-lg font-bold tracking-tight text-[var(--color-text-primary)]">
+          <span className="display-font text-lg font-bold tracking-tight whitespace-nowrap text-[var(--color-text-primary)]">
             {content.brand.name}
           </span>
         </a>
